@@ -127,3 +127,11 @@ class InferenceConfig:
     confidence_threshold: float = 0.5
     nms_iou_threshold: float = 0.3
     # to do: add merge_method like soft-nms
+
+@dataclass
+class PredictionResult:
+    """Single detection result with geo-coordinates."""
+    class_id: int
+    class_name: str
+    confidence: float
+    bbox_geo: Tuple[float, float, float, float]    # minx, miny, maxx, maxy in CRS
