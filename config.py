@@ -23,7 +23,7 @@ class ProjConfig:
     prepared_dir: Path              # project_dir/"prepared"
     weights_dir: Path               # project_dir/"weights"
     logs_dir: Path                  # project_dir/"logs"
-    prepared_dir: Path              # project_dir/"predictions"
+    pred_dir: Path              # project_dir/"predictions"
     # to do: add date, username, model_type
 
 @dataclass
@@ -96,8 +96,10 @@ class SplitConfig:
     random_seed: int = 42
     # auto generated
     test_ratio: float = 1 - train_ratio - val_ratio
-    if test_ratio < 0:
-        raise ValueError('test_ratio must be non-negative: check train & val ratios')
+
+    def __post_init__(self):
+        if self.test_ratio < 0:
+            raise ValueError('test_ratio must be non-negative: check train & val ratios')
 
 @dataclass
 class TrainConfig:
