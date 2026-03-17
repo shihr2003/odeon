@@ -1,4 +1,7 @@
-"""Checking the active PyTorch device, with preference for gpu"""
+"""
+Checking the active PyTorch device, with preference for gpu
+Casey Shi
+"""
 
 import torch
 
