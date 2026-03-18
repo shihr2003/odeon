@@ -3,7 +3,7 @@ Project configuration dataclasses
 Casey Shi
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional, Tuple, List
 
@@ -40,31 +40,44 @@ class ImageMeta:
     height: int
     bands: int
     dtype: str
-    crs_epsg: int
+    crs_epsg: int = field(default=4326, kw_only=True)
     nodata_value: Optional[float]
     bounds: Tuple[float, float, float, float]
 
 @dataclass
 class ChipConfig:
-    """Dataclass for each extracted chip."""
-    # user defined
+    """User settings for chip extraction."""
     chip_size: int                      # in pixels
-    rand_offset_max: int                # in pixels
-    nodata_max_fraction: float          # reject chip if >n% nodata
-    # auto generated
-    chip_id: str
-    is_positive: bool
-    chip_dir: Path
-    crs_epsg: int
-    label_polygons: Optional[List]      # shapely geometries
-    label_bboxes: Optional[List[Tuple[int, float, float, float, float]]]
+    rand_offset_max: int = 100          # in pixels
+    nodata_max_fraction: float = 0.1    # reject chip if >n% nodata
 
 @dataclass
-class NegConfig:
-    """Settings for adding negative chips."""
-    # user defined
+class Chip:
+    """Base class for a single extracted chip."""
+    chip_id: str
+    chip_path: Path                     # path to saved GeoTIFF
+    center_geo: Tuple[float, float]     # geographic center (x, y)
+    crs_epsg: int = field(default=4326, kw_only=True)
+    source_image: Path                  # which raster it came from
+
+@dataclass
+class PosChip(Chip):
+    """A chip centered on a labeled archaeological feature."""
+    label_polygons: List                # shapely geometries (always populated)
+    label_bboxes: List[Tuple[int, float, float, float, float]]  # (class_id, x, y, w, h)
+    class_ids: List[int]                # which classes are present in this chip
+
+@dataclass
+class NegChip(Chip):
+    """A background chip with no archaeological features."""
+    distance_to_nearest_pos: float      # in CRS units
+    is_hard_negative: bool = False      # True if from user-specified FP area
+
+@dataclass
+class NegSamplingConfig:
+    """Settings for negative chip sampling strategy."""
     neg_count: int = 1000
-    min_distance_chip_size: float = 5     # # chip_size away from positive examples
+    min_distance_chip_size: float = 5     # chip_size multiples away from positive examples
     hard_negative_coords: Optional[Path] = None     # optional geojson of FP areas
     # auto generated
     hard_negative_count: int = 0
@@ -125,7 +138,7 @@ class TrainConfig:
 class InferenceConfig:
     batch_size: int
     tile_size: int
-    overlap: float                # fraction overlap between adjacent tiles
+    overlap: float                # overlap between adjacent tiles
     confidence_threshold: float = 0.5
     nms_iou_threshold: float = 0.3
     # to do: add merge_method like soft-nms
@@ -133,7 +146,8 @@ class InferenceConfig:
 @dataclass
 class PredictionResult:
     """Single detection result with geo-coordinates."""
+    pred_id: int
     class_id: int
     class_name: str
     confidence: float
-    bbox_geo: Tuple[float, float, float, float]    # minx, miny, maxx, maxy in CRS
+    bbox_geo: Tuple[float, float, float, float]    # for object-detection tasks only
