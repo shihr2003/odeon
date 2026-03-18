@@ -59,7 +59,7 @@ def find_best_img_for_chip(chip_bounds: tuple, images: list[ImageMeta]) -> Optio
 
     return best_image
 
-# tiling/checks.py testing
+# tiling/checks.py
 if __name__ == "__main__":
     chip_path = Path("/Users/yesac/Schmidt/ODEON/dev_testing/ds1105-1025df057_pos_00080.png")
     chip = rasterio.open(chip_path).read()
