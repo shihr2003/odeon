@@ -44,7 +44,7 @@ def read_all_images(input_dir: Path) -> List[ImageMeta]:
 
     return [read_image_meta(image_path) for image_path in image_paths]
 
-# io/raster.py testing
+# data_io/raster.py testing
 if __name__ == "__main__":
     imgs_dir = Path("/Users/yesac/Schmidt/Outputs/20260316_2CORONA/input")
     meta_list = read_all_images(imgs_dir)

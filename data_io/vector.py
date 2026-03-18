@@ -43,19 +43,21 @@ def reproject_to_crs(vector_gdf: gpd.GeoDataFrame, target_epsg: int) -> gpd.GeoD
 def polygons_to_bboxes(polygons: gpd.GeoDataFrame) -> list[tuple[int, float, float, float, float]]:
     """
     Because polygon labels may be irregular, convert them to bounding boxes with
-    (class_id, x_min, y_min, x_max, y_max).
+    (class, x_min, y_min, x_max, y_max).
+    class must present.
     """
-    if "class_id" not in polygons.columns:
-        raise KeyError("GeoDataFrame must contain a 'class_id' column.")
+    if "class" not in polygons.columns:
+        raise KeyError("GeoDataFrame must contain a 'class' column.")
 
     bboxes = []
-    for row in polygons.itertuples():
-        geometry = row.geometry
+
+    for _, row in polygons.iterrows():
+        geometry = row["geometry"]
         if geometry is None or geometry.is_empty:
             continue
 
         minx, miny, maxx, maxy = geometry.bounds
-        bboxes.append((int(row.class_id), minx, miny, maxx, maxy))
+        bboxes.append((int(row["class"]), minx, miny, maxx, maxy))
 
     return bboxes
 
@@ -81,8 +83,12 @@ def parse_classes_file(classes_path: Path) -> list[ClassDef]:
 
     return classes
 
-# io/vector.py testing
+# data_io/vector.py testing
 if __name__ == "__main__":
+    labels_input = Path("/Users/yesac/Schmidt/Outputs/20260316_2CORONA/training_data/labels.geojson")
+    labels_vector = read_geojson(labels_input)
+    print(labels_vector[:5])
+    print(polygons_to_bboxes(labels_vector)[:5])
     classes_input = Path("/Users/yesac/Schmidt/ODEON/dev_testing/classes_dev.txt")
     classes_test = parse_classes_file(classes_input)
     print(classes_test)
