@@ -2,6 +2,8 @@
 Handles all GeoTiff reading. Supports 1-band grayscale and multi-band RGB.
 These functions turn meter- and degree-based projection to pixel (col, row).
 Casey Shi
+
+TO DO: expand supported formats for read_all_images()
 """
 from config import *
 import rasterio
@@ -39,6 +41,7 @@ def read_all_images(input_dir: Path) -> List[ImageMeta]:
         raise FileNotFoundError(f"Input directory not found.")
 
     image_paths = sorted(input_dir.glob("*.tif"))
+    print(f"Found {len(image_paths)} images.")
     if not image_paths:
         raise FileNotFoundError(f"No .tif files found in: {input_dir}")
 
