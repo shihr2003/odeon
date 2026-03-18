@@ -11,17 +11,41 @@ def read_image_meta(img_path: Path) -> ImageMeta:
     Open a .tif with rasterio, populate ImageMeta
     (width, height, bands, dtype, crs, nodata_value, bounds).
     """
-    pass
+    if not img_path.exists():
+        raise FileNotFoundError(f"Raster file not found.")
+
+    with rasterio.open(img_path) as src:
+        if src.crs is None or src.crs.to_epsg() is None:
+            raise ValueError(f"Check if raster has no EPSG CRS.")
+
+        bounds = src.bounds
+        return ImageMeta(
+            path=img_path,
+            width=src.width,
+            height=src.height,
+            bands=src.count,
+            dtype=src.dtypes[0],
+            crs_epsg=src.crs.to_epsg(),
+            nodata_value=src.nodata,
+            bounds=(bounds.left, bounds.bottom, bounds.right, bounds.top),
+        )
 
 def read_all_images(input_dir: Path) -> List[ImageMeta]:
     """
     Glob input_dir/*.tif, call read_image_meta for each file.
     Raise exception if no file is found.
     """
-    pass
+    if not input_dir.exists():
+        raise FileNotFoundError(f"Input directory not found.")
 
-def save_raster(window: rasterio.windows.Window, out_path: Path):
-    """
-    Saves a given raster window to out_path, mostly for chips.
-    """
-    pass
+    image_paths = sorted(input_dir.glob("*.tif"))
+    if not image_paths:
+        raise FileNotFoundError(f"No .tif files found in: {input_dir}")
+
+    return [read_image_meta(image_path) for image_path in image_paths]
+
+# io/raster.py testing
+if __name__ == "__main__":
+    imgs_dir = Path("/Users/yesac/Schmidt/Outputs/20260316_2CORONA/input")
+    meta_list = read_all_images(imgs_dir)
+    print(meta_list)
