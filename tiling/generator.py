@@ -6,6 +6,7 @@ from config import *
 import numpy as np
 import rasterio
 from rasterio.transform import Affine
+from rasterio.windows import from_bounds
 
 from tiling.checks import *
 from utils.geo import *
@@ -14,7 +15,7 @@ def generate_chip(
     center_geo: tuple[float, float],
     chip_size_px: int,
     images: List[ImageMeta],
-    nodata_max_fraction: float = 0.1,
+    nodata_max_fraction: float = 0.25,
     offset_fraction: float = 0.25,
 ) -> Optional[tuple[np.ndarray, Affine, ImageMeta]]:
     """
@@ -65,3 +66,87 @@ def generate_chip(
         return None
 
     return chip_array, chip_transform, best_image
+
+def save_chip(
+    chip_array: np.ndarray,
+    chip_transform: Affine,
+    crs_epsg: int,
+    out_path: Path,
+) -> None:
+    """Write a chip to GeoTIFF using rasterio."""
+    if chip_array.ndim != 3:
+        raise ValueError("chip_array must have shape (C, H, W).")
+
+    bands, height, width = chip_array.shape
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+
+    with rasterio.open(
+        out_path,
+        "w",
+        driver="GTiff",
+        height=height,
+        width=width,
+        count=bands,
+        dtype=chip_array.dtype,
+        crs=f"EPSG:{crs_epsg}",
+        transform=chip_transform,
+    ) as dst:
+        dst.write(chip_array)
+
+    return None
+
+# tiling/generator.py testing
+if __name__ == "__main__":
+    import csv
+
+    from data_io.raster import *
+
+    imgs_dir = Path("/Volumes/Extreme SSD/Forts/CORONA/1105_1025F/")     # Contains multiple CORONA testing images
+    out_path_testing = Path("/Users/yesac/Schmidt/ODEON/dev_testing/generator_test")
+    centers_csv_testing = Path("/Users/yesac/Schmidt/ODEON/dev_testing/centroid_chips_512.csv")
+    chip_size_px_testing = 512
+
+    images = read_all_images(imgs_dir)
+    image_lookup = {image.path.name: image for image in images}
+    out_path_testing.mkdir(parents=True, exist_ok=True)
+    print(images)
+
+    saved_count = 0
+    skipped_count = 0
+
+    with centers_csv_testing.open("r", encoding="utf-8", newline="") as centers_file:
+        reader = csv.DictReader(centers_file)
+
+        for idx, row in enumerate(reader, start=1):
+            filename = row["filename"]
+            center_geo = (float(row["lon"]), float(row["lat"]))
+
+            if filename in image_lookup:
+                ordered_images = [image_lookup[filename]] + [
+                    image for image in images if image.path.name != filename
+                ]
+            else:
+                ordered_images = images
+
+            result = generate_chip(
+                center_geo=center_geo,
+                chip_size_px=chip_size_px_testing,
+                images=ordered_images,
+                nodata_max_fraction=0.25,
+                offset_fraction=0.25
+            )
+
+            if result is None:
+                skipped_count += 1
+                print(f"Skipped row {idx}: could not generate chip for {filename} at {center_geo}")
+                continue
+
+            chip_array, chip_transform, best_image = result
+            chip_name = f"{Path(filename).stem}_chip_{idx:03d}.tif"
+            chip_out_path = out_path_testing / chip_name
+            save_chip(chip_array, chip_transform, best_image.crs_epsg, chip_out_path)
+
+            saved_count += 1
+            print(f"Saved {chip_out_path.name} from {best_image.path.name}")
+
+    print(f"Finished testing: saved {saved_count} chips, skipped {skipped_count}.")
