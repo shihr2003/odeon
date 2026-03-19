@@ -1,0 +1,172 @@
+"""
+Positive tile + label extraction
+Author: Casey Shi
+"""
+
+from config import *
+import geopandas as gpd
+import numpy as np
+from rasterio.transform import Affine, array_bounds
+from shapely.geometry import box
+
+from tiling.generator import *
+from data_io import raster, vector
+
+def clip_labels_to_chip(label_gdf: gpd.GeoDataFrame,
+                        chip_bounds: tuple[float, float, float, float]
+                        ) -> gpd.GeoDataFrame:
+    """ Clip label geometries to chip bounds """
+    chip_polygon = box(*chip_bounds)
+    clipped = label_gdf[label_gdf.geometry.intersects(chip_polygon)].copy()
+    if clipped.empty:
+        return clipped
+
+    clipped.geometry = clipped.geometry.intersection(chip_polygon)
+    clipped = clipped[~clipped.geometry.is_empty].copy()
+    return clipped
+
+def labels_to_yolo_bbox(label_gdf: gpd.GeoDataFrame,
+                        chip_transform: Affine,
+                        chip_size) -> list[tuple[int, float, float, float, float]]:
+    """
+    Converts polygons (clipped, hopefully) to normalized (class_id, x_c, y_c, w, h) bboxes in pixel-fraction coords.
+    This is the YOLO format.
+    """
+    label_bboxes = []
+
+    for _, row in label_gdf.iterrows():
+        geom = row["geometry"]
+        if geom is None or geom.is_empty:
+            continue
+
+        minx, miny, maxx, maxy = geom.bounds
+        col_min, row_min = ~chip_transform * (minx, maxy)
+        col_max, row_max = ~chip_transform * (maxx, miny)
+
+        col_min = max(0.0, min(float(chip_size), col_min))
+        col_max = max(0.0, min(float(chip_size), col_max))
+        row_min = max(0.0, min(float(chip_size), row_min))
+        row_max = max(0.0, min(float(chip_size), row_max))
+
+        if col_max <= col_min or row_max <= row_min:
+            continue
+
+        x_center = ((col_min + col_max) / 2.0) / chip_size
+        y_center = ((row_min + row_max) / 2.0) / chip_size
+        width = (col_max - col_min) / chip_size
+        height = (row_max - row_min) / chip_size
+        label_bboxes.append((int(row["class"]), x_center, y_center, width, height))
+
+    return label_bboxes
+
+# Core function
+def extract_positive_chips(
+        labels_gdf: gpd.GeoDataFrame,
+        images_src: List[ImageMeta],
+        chip_cfg: ChipConfig,
+        output_dir: str,
+        model_type: str = "yolo"
+) -> list[PosChip]:
+    """
+    For each labeled feature:
+    compute centroid, add randomized offset,
+    call generate_chip,
+    clip label polygons to chip bounds by calling clip_labels_to_chip,
+    compute label bboxes if needed (for yolo),
+    save chip + metadata.
+    Return: list of PosChips for all successfully created chips that contain archaeological features.
+    """
+
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    pos_chips: list[PosChip] = []
+
+    for idx, row in enumerate(labels_gdf.itertuples(index=False), start=1):
+        geometry = row.geometry
+        if geometry is None or geometry.is_empty:
+            continue
+
+        center_geo = (geometry.centroid.x, geometry.centroid.y)
+        offset_px = (
+            int(np.random.randint(-chip_cfg.rand_offset_max, chip_cfg.rand_offset_max)),
+            int(np.random.randint(-chip_cfg.rand_offset_max, chip_cfg.rand_offset_max)),
+        )
+
+        chip_result = generate_chip(
+            center_geo=center_geo,
+            chip_size_px=chip_cfg.chip_size,
+            images=images_src,
+            nodata_max_fraction=chip_cfg.nodata_max_fraction,
+            offset_px=offset_px,
+        )
+        if chip_result is None:
+            continue
+
+        chip_array, chip_transform, best_image = chip_result
+        minx, miny, maxx, maxy = array_bounds(
+            chip_cfg.chip_size,
+            chip_cfg.chip_size,
+            chip_transform,
+        )
+        chip_bounds = (minx, miny, maxx, maxy)
+
+        # Clipping labels to chip bounds, if needed (not tested)
+        clipped_labels = clip_labels_to_chip(labels_gdf, chip_bounds)
+        if clipped_labels.empty:
+            continue
+
+        # Converting labels to different input kinds (only yolo is developed)
+        label_bboxes = []
+        if model_type.lower() == "yolo":
+            label_bboxes = labels_to_yolo_bbox(clipped_labels, chip_transform, chip_cfg.chip_size)
+            if not label_bboxes:
+                continue
+
+        chip_id = f"pos_{idx:05d}"
+        chip_path = output_dir / f"{chip_id}.tif"
+        save_chip(chip_array, chip_transform, best_image.crs_epsg, chip_path)
+
+        pos_chips.append(
+            PosChip(
+                chip_id=chip_id,
+                chip_path=chip_path,
+                center_geo=((minx + maxx) / 2.0, (miny + maxy) / 2.0),
+                chip_size=chip_cfg.chip_size,
+                crs_epsg=best_image.crs_epsg,
+                source_image=best_image.path,
+                label_polygons=list(clipped_labels.geometry),
+                label_bboxes=label_bboxes,
+                class_ids=sorted({int(class_id) for class_id in clipped_labels["class"].tolist()}),
+            )
+        )
+
+    return pos_chips
+
+# tiling/positive.py testing
+if __name__ == "__main__":
+
+    from data_io.raster import read_all_images
+    from data_io.vector import parse_classes_file, read_geojson
+
+    label_path_test = Path("/Users/yesac/Schmidt/ODEON/dev_testing/labels_03191600.geojson")
+    classes_def_test = Path("/Users/yesac/Schmidt/Outputs/20260316_2CORONA/training_data/classes.txt")
+    images_src_dir_test = Path("/Users/yesac/Schmidt/20260319_test_CORONA/input/")
+    chip_cfg_test = ChipConfig(chip_size=512,
+                               rand_offset_max=128,
+                               nodata_max_fraction=0.25)
+    output_dir_pos_test = Path("/Users/yesac/Schmidt/ODEON/dev_testing/pos_chip_test/")
+
+    labels_gdf_test = read_geojson(label_path_test)
+    images_src_test = read_all_images(images_src_dir_test)
+
+    pos_chips_test = extract_positive_chips(
+        labels_gdf=labels_gdf_test,
+        images_src=images_src_test,
+        chip_cfg=chip_cfg_test,
+        output_dir=output_dir_pos_test,
+        model_type="yolo",
+    )
+
+    print(f"Created {len(pos_chips_test)} positive chips.")
+    for pos_chip in pos_chips_test[:5]:
+        print(pos_chip)

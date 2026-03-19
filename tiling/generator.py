@@ -6,7 +6,6 @@ from config import *
 import numpy as np
 import rasterio
 from rasterio.transform import Affine
-from rasterio.windows import from_bounds
 
 from tiling.checks import *
 from utils.geo import *

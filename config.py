@@ -48,7 +48,7 @@ class ImageMeta:
 class ChipConfig:
     """User settings for chip extraction."""
     chip_size: int                      # in pixels
-    rand_offset_max: int = 100          # in pixels
+    rand_offset_max: int = 128          # in pixels
     nodata_max_fraction: float = 0.25   # reject chip if >n% nodata
 
 @dataclass
