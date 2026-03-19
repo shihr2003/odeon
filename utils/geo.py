@@ -2,13 +2,43 @@
 CRS helpers and coordinate conversions (workflow uses pixel instead of meters or degrees).
 Casey Shi
 """
+from config import ImageMeta
 
 def check_crs_match(epsg_a: int, epsg_b: int) -> bool:
     """Checks if two EPSG codes match."""
     return epsg_a == epsg_b
 
+def get_pixel_size(img_meta: ImageMeta) -> tuple[float, float]:
+    """Returns (res_x, res_y) in CRS units from the raster's transform."""
+    if img_meta.width <= 0 or img_meta.height <= 0:
+        raise ValueError("Image width and height must be positive.")
+
+    minx, miny, maxx, maxy = img_meta.bounds
+    res_x = (maxx - minx) / img_meta.width
+    res_y = (maxy - miny) / img_meta.height
+    return res_x, res_y
+
+def compute_chip_bounds(
+    center_geo: tuple[float, float],
+    chip_size_px: int,
+    pixel_size_px: tuple[float, float]
+) -> tuple[float, float, float, float]:
+    """Return (minx, miny, maxx, maxy) for a chip centered at center_geo."""
+
+    center_x, center_y = center_geo
+    res_x, res_y = pixel_size_px
+
+    half_width = (chip_size_px * res_x) / 2
+    half_height = (chip_size_px * res_y) / 2
+
+    return (
+        center_x - half_width,
+        center_y - half_height,
+        center_x + half_width,
+        center_y + half_height,
+    )
+
 # utils/geo.py
-from config import *
 from data_io.raster import *
 from data_io.vector import *
 if __name__ == '__main__':

@@ -61,7 +61,7 @@ def find_best_img_for_chip(chip_bounds: tuple, images: list[ImageMeta]) -> Optio
 
 # tiling/checks.py
 if __name__ == "__main__":
-    chip_path = Path("/Users/yesac/Schmidt/ODEON/dev_testing/ds1105-1025df057_pos_00080.png")
+    chip_path = Path("/Users/yesac/Schmidt/ODEON/dev_testing/ds1105-1025df057_pos_00084.png")
     chip = rasterio.open(chip_path).read()
     print(chip.shape)
     print(compute_nodata_fraction(chip, 0))

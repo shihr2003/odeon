@@ -57,6 +57,7 @@ class Chip:
     chip_id: str
     chip_path: Path                     # path to saved GeoTIFF
     center_geo: Tuple[float, float]     # geographic center (x, y)
+    chip_size: float                    # chip_size in pixels
     crs_epsg: int = field(default=4326, kw_only=True)
     source_image: Path                  # which raster it came from
 
