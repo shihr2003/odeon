@@ -16,7 +16,7 @@ def generate_chip(
     chip_size_px: int,
     images: List[ImageMeta],
     nodata_max_fraction: float = 0.25,
-    offset_fraction: float = 0.25,
+    offset_px: tuple[int, int] = (0, 0),                    # offset randomization will be done outside the function
 ) -> Optional[tuple[np.ndarray, Affine, ImageMeta]]:
     """
     Given a geographic center (x, y), apply random offset (up to the fraction defined), compute chip bounds.
@@ -38,9 +38,7 @@ def generate_chip(
         return None
 
     ref_pixel_size = get_pixel_size(reference_image)
-    max_offset_px = int(chip_size_px * offset_fraction)
-    offset_x_px = np.random.randint(-max_offset_px, max_offset_px) if max_offset_px > 0 else 0
-    offset_y_px = np.random.randint(-max_offset_px, max_offset_px) if max_offset_px > 0 else 0
+    offset_x_px, offset_y_px = offset_px
 
     center_x += offset_x_px * ref_pixel_size[0]
     center_y += offset_y_px * ref_pixel_size[1]
@@ -98,13 +96,15 @@ def save_chip(
 # tiling/generator.py testing
 if __name__ == "__main__":
     import csv
+    import random
 
     from data_io.raster import *
 
-    imgs_dir = Path("/Volumes/Extreme SSD/Forts/CORONA/1105_1025F/")     # Contains multiple CORONA testing images
+    imgs_dir = Path("/Users/yesac/Schmidt/Outputs/20260316_2CORONA/input")     # Contains multiple CORONA testing images
     out_path_testing = Path("/Users/yesac/Schmidt/ODEON/dev_testing/generator_test")
     centers_csv_testing = Path("/Users/yesac/Schmidt/ODEON/dev_testing/centroid_chips_512.csv")
     chip_size_px_testing = 512
+    max_offset_px = 256
 
     images = read_all_images(imgs_dir)
     image_lookup = {image.path.name: image for image in images}
@@ -133,7 +133,7 @@ if __name__ == "__main__":
                 chip_size_px=chip_size_px_testing,
                 images=ordered_images,
                 nodata_max_fraction=0.25,
-                offset_fraction=0.25
+                offset_px=[random.randint(-max_offset_px, max_offset_px + 1), random.randint(-max_offset_px, max_offset_px + 1)]
             )
 
             if result is None:
