@@ -46,4 +46,10 @@ if __name__ == '__main__':
     vector_path = Path("/Users/yesac/Schmidt/Outputs/20260316_2CORONA/training_data/labels.geojson")
     raster_meta = read_image_meta(raster_path)
     vector = read_geojson(vector_path)
+    pixel_size_test = get_pixel_size(raster_meta)
     print(check_crs_match(raster_meta.crs_epsg, vector.crs.to_epsg()))
+    print(f"The resolution of the image in CRS EPSG:{ImageMeta.crs_epsg} is {pixel_size_test}")
+    center_geo_test = [36.47646,41.31181]
+    chip_size_px_test = 512
+    chip_bounds_test = compute_chip_bounds(center_geo_test, chip_size_px_test, pixel_size_test)
+    print(f"For a random point {center_geo_test}, a {chip_size_px_test} by {chip_size_px_test}px chip is defined by {chip_bounds_test}!")
