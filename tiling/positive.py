@@ -64,7 +64,7 @@ def extract_positive_chips(
         labels_gdf: gpd.GeoDataFrame,
         images_src: List[ImageMeta],
         chip_cfg: ChipConfig,
-        output_dir: str,
+        pos_output_dir: str,
         model_type: str = "yolo"
 ) -> list[PosChip]:
     """
@@ -77,8 +77,8 @@ def extract_positive_chips(
     Return: list of PosChips for all successfully created chips that contain archaeological features.
     """
 
-    output_dir = Path(output_dir)
-    output_dir.mkdir(parents=True, exist_ok=True)
+    pos_output_dir = Path(pos_output_dir)
+    pos_output_dir.mkdir(parents=True, exist_ok=True)
     pos_chips: list[PosChip] = []
 
     for idx, row in enumerate(labels_gdf.itertuples(index=False), start=1):
@@ -123,7 +123,7 @@ def extract_positive_chips(
                 continue
 
         chip_id = f"pos_{idx:05d}"
-        chip_path = output_dir / f"{chip_id}.tif"
+        chip_path = pos_output_dir / f"{chip_id}.tif"
         save_chip(chip_array, chip_transform, best_image.crs_epsg, chip_path)
 
         pos_chips.append(
@@ -163,7 +163,7 @@ if __name__ == "__main__":
         labels_gdf=labels_gdf_test,
         images_src=images_src_test,
         chip_cfg=chip_cfg_test,
-        output_dir=output_dir_pos_test,
+        pos_output_dir=output_dir_pos_test,
         model_type="yolo",
     )
 

@@ -71,15 +71,15 @@ class PosChip(Chip):
 @dataclass
 class NegChip(Chip):
     """A background chip with no archaeological features."""
-    distance_to_nearest_pos: float      # in CRS units
+    distance_to_nearest_pos_px: float      # in pixels
     is_hard_negative: bool = False      # True if from user-specified FP area
 
 @dataclass
 class NegSamplingConfig:
     """Settings for negative chip sampling strategy."""
     neg_count: int = 1000
-    min_distance_chip_size: float = 5     # chip_size multiples away from positive examples
-    hard_negative_coords: Optional[Path] = None     # optional geojson of FP areas
+    min_distance_px: float = 1000       # px away from positive examples
+    hard_negative_gjson_path: Optional[Path] = None     # optional geojson of FP areas
     # auto generated
     hard_negative_count: int = 0
 
