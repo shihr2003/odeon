@@ -31,6 +31,7 @@ class ClassDef:
     """Class definition dataclass."""
     class_id: int
     class_name: str
+    weight: float = 1.0                 # inverse-frequency weight, populated by balance
 
 @dataclass
 class ImageMeta:
@@ -99,10 +100,11 @@ class AugmentationConfig:
 @dataclass
 class BalanceConfig:
     """Balance settings for highly imbalanced archaeological datasets."""
-    weighted_loss: bool = True
+    weighted_loss: bool = True              # for multi-class detection; under development
     oversample_ratio: float = 1             # 1 = no oversampling
     undersample_ratio: float = 1            # 1 = no undersampling
-    # to do: add class sampling strategies, class weights, focal loss functions
+    auto_ratio: bool = True                 # automatically determines an over/undersample ratio
+    # to do: SMOTE??
 
 @dataclass
 class SplitConfig:
