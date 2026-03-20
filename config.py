@@ -100,8 +100,8 @@ class AugmentationConfig:
 class BalanceConfig:
     """Balance settings for highly imbalanced archaeological datasets."""
     weighted_loss: bool = True
-    positive_oversample_ratio: float = 1             # 1 = no oversampling
-    negative_undersample_ratio: float = 1            # 1 = no undersampling
+    oversample_ratio: float = 1             # 1 = no oversampling
+    undersample_ratio: float = 1            # 1 = no undersampling
     # to do: add class sampling strategies, class weights, focal loss functions
 
 @dataclass

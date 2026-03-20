@@ -1,5 +1,5 @@
 """
-Bbox-safe augmentation using albumentations. Only augments positive (labeled) chips.
+Bbox-safe augmentation using albumentations. Only augments train dataset.
 Casey Shi
 """
 from config import *
