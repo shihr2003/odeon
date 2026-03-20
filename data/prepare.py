@@ -9,7 +9,7 @@ import yaml
 from collections import defaultdict
 
 
-def organize_prepared_dirs(out_dir: Path) -> Path:
+def create_prepared_dirs(out_dir: Path) -> Path:
     """
     Creates directory structure: out_dir/{train, val, test}/{images, labels, masks}      # masks for future seg tasks
     Returns prepared_out_dir.
@@ -74,6 +74,37 @@ def _assign_splits(chips: list[Chip], cfg: SplitConfig) -> None:
             chip.data_split = "test"
 
 
+def read_yolo_labels(label_path: Path) -> tuple[list[list[float]], list[int]]:
+    """
+    Reads a YOLO .txt label file.
+    Returns (bboxes, class_ids) where bboxes are [[x_c, y_c, w, h], ...].
+    """
+    bboxes = []
+    class_ids = []
+
+    text = label_path.read_text().strip()
+    if not text:
+        return bboxes, class_ids
+
+    for line in text.splitlines():
+        parts = line.split()
+        class_ids.append(int(parts[0]))
+        bboxes.append([float(v) for v in parts[1:5]])
+
+    return bboxes, class_ids
+
+
+def write_yolo_labels(label_path: Path, bboxes: list, class_ids: list[int]) -> None:
+    """Writes bboxes and class_ids to a YOLO .txt label file."""
+    if not bboxes:
+        label_path.write_text("")
+        return
+
+    lines = [f"{int(cls)} {b[0]:.6f} {b[1]:.6f} {b[2]:.6f} {b[3]:.6f}"
+             for cls, b in zip(class_ids, bboxes)]
+    label_path.write_text("\n".join(lines) + "\n")
+
+
 def format_yolo(split_chips: list[Chip],
                 prepared_out_dir: Path
                 ) -> None:
@@ -90,11 +121,11 @@ def format_yolo(split_chips: list[Chip],
         shutil.copy2(chip.chip_path, img_dst)                       # uses shutil to copy imgs
 
         if isinstance(chip, PosChip) and chip.label_bboxes:
-            lines = [f"{cls} {xc:.6f} {yc:.6f} {w:.6f} {h:.6f}"
-                     for cls, xc, yc, w, h in chip.label_bboxes]
-            lbl_dst.write_text("\n".join(lines) + "\n")
+            bboxes = [[xc, yc, w, h] for _, xc, yc, w, h in chip.label_bboxes]
+            class_ids = [int(cls) for cls, *_ in chip.label_bboxes]
+            write_yolo_labels(lbl_dst, bboxes, class_ids)
         else:
-            lbl_dst.write_text("")
+            write_yolo_labels(lbl_dst, [], [])
 
 
 def write_data_yaml(prepared_out_dir: Path,
@@ -137,9 +168,9 @@ if __name__ == "__main__":
     chip_cfg_test = ChipConfig(chip_size=512,
                                rand_offset_max=128,
                                nodata_max_fraction=0.25)
-    output_dir_pos_test = Path("/Users/yesac/Schmidt/ODEON/dev_testing/pos_chip_test/")
-    output_dir_neg_test = Path("/Users/yesac/Schmidt/ODEON/dev_testing/neg_chip_test/")
-    prepared_out_dir_test = Path("/Users/yesac/Schmidt/ODEON/dev_testing/prepared_test/")
+    output_dir_pos_test = Path("/Users/yesac/Schmidt/ODEON/dev_testing/pos_chip_test2/")
+    output_dir_neg_test = Path("/Users/yesac/Schmidt/ODEON/dev_testing/neg_chip_test2/")
+    prepared_out_dir_test = Path("/Users/yesac/Schmidt/ODEON/dev_testing/prepared_test2/")
 
     neg_cfg_test = NegSamplingConfig(
         neg_count=100,
@@ -186,7 +217,7 @@ if __name__ == "__main__":
 
     # --- Test 1: organize_prepared_dirs ---
     print("\n--- Test 1: organize_prepared_dirs ---")
-    prepared_dir = organize_prepared_dirs(prepared_out_dir_test)
+    prepared_dir = create_prepared_dirs(prepared_out_dir_test)
     print(f"Created directory structure at: {prepared_dir}")
     for split in ("train", "val", "test"):
         for sub in ("images", "labels", "masks"):

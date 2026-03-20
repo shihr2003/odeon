@@ -89,10 +89,11 @@ class AugmentationConfig:
     """Augmentation settings."""
     horizontal_flip: bool = True
     vertical_flip: bool = True
-    random_rotate_degrees: float = 15.0
+    random_rotate_degrees: float = 0
     random_brightness: float = 0.2
     random_contrast: float = 0.2
     gaussian_noise_std: float = 0.02
+    n_augmentations: int = 2                        # number of augmented copies per chip
     custom_transforms: Optional[list] = None        # list of torchvision transforms
 
 @dataclass
