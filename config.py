@@ -59,6 +59,7 @@ class Chip:
     center_geo: Tuple[float, float]     # geographic center (x, y)
     chip_size: float                    # chip_size in pixels
     crs_epsg: int = field(default=4326, kw_only=True)
+    data_split: str = field(default='train', kw_only=True)      # which dataset this chip belongs to
     source_image: Path                  # which raster it came from
 
 @dataclass
@@ -97,6 +98,8 @@ class AugmentationConfig:
 @dataclass
 class BalanceConfig:
     """Balance settings for highly imbalanced archaeological datasets."""
+    weighted_loss: bool = True
+    positive_oversample_ratio: float = 1             # 1 = no oversampling
     negative_undersample_ratio: float = 1            # 1 = no undersampling
     # to do: add class sampling strategies, class weights, focal loss functions
 
