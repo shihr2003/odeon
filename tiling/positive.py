@@ -64,7 +64,7 @@ def extract_positive_chips(
         labels_gdf: gpd.GeoDataFrame,
         images_src: List[ImageMeta],
         chip_cfg: ChipConfig,
-        pos_output_dir: str,
+        pos_output_dir: Path,
         model_type: str = "yolo"
 ) -> list[PosChip]:
     """

@@ -144,6 +144,7 @@ def write_data_yaml(prepared_out_dir: Path,
         "test": str(test_path),
         "nc": len(classes),
         "names": {cls.class_id: cls.class_name for cls in classes},
+        "class_weights": {cls.class_id: cls.weight for cls in classes},
     }
 
     yaml_path = prepared_out_dir / "data.yaml"
