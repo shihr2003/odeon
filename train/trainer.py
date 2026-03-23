@@ -146,3 +146,81 @@ def train(data_yaml: Path,
             f"Unsupported model type: '{train_cfg.model_type}'. "
             f"Currently supported: 'yolo'"
         )
+
+
+# python train/trainer.py testing
+if __name__ == "__main__":
+
+    from models.yolo import get_available_variants
+
+    # --- Test paths ---
+    dev_dir = Path("/Users/yesac/Schmidt/ODEON/dev_testing")
+    prepared_dir_test = dev_dir / "prepared_test"
+    data_yaml_test = prepared_dir_test / "data.yaml"
+    weights_dir_test = dev_dir / "weights_test"
+    logs_dir_test = dev_dir / "logs_test"
+
+    # --- Test 1: get_available_variants ---
+    print("--- Test 1: get_available_variants ---")
+    variants = get_available_variants()
+    print(f"Available YOLO variants: {variants}")
+
+    # --- Test 2: load_yolo_model ---
+    print("\n--- Test 2: load_yolo_model ---")
+    model_test = load_yolo_model("yolo11m", pretrained=True)
+    print(f"Loaded model: {model_test.model.__class__.__name__}")
+    print(f"Model task: {model_test.task}")
+
+    # --- Test 3: train_yolo (short run) ---
+    print("\n--- Test 3: train_yolo (3 epochs) ---")
+    train_cfg_test = TrainConfig(
+        model_type="yolo",
+        epochs=3,
+        batch_size=4,
+        learning_rate=0.001,
+        optimizer="AdamW",
+        patience=3,
+        yolo_variant="yolo11n",       # smallest variant for quick test
+        yolo_img_size=512,
+    )
+    proj_cfg_test = ProjConfig(
+        project_name="trainer_test",
+        output_dir=dev_dir,
+        project_dir=dev_dir,
+        input_dir=dev_dir / "input",
+        training_dir=dev_dir / "training_data",
+        chips_dir=dev_dir / "tiles",
+        pos_chips_dir=dev_dir / "pos",
+        neg_chips_dir=dev_dir / "neg",
+        prepared_dir=prepared_dir_test,
+        weights_dir=weights_dir_test,
+        logs_dir=logs_dir_test,
+        pred_dir=dev_dir / "predictions",
+    )
+
+    device_test = get_device()
+    print(f"Device: {device_test}")
+    print(f"data.yaml: {data_yaml_test}")
+    print(f"data.yaml exists: {data_yaml_test.exists()}")
+
+    best_pt = train_yolo(data_yaml_test, train_cfg_test, proj_cfg_test, device_test)
+
+    # --- Test 4: verify outputs ---
+    print("\n--- Test 4: verify outputs ---")
+    log_csv = logs_dir_test / "training_log.csv"
+    summary_json = logs_dir_test / "training_summary.json"
+
+    print(f"training_log.csv exists: {log_csv.exists()}")
+    if log_csv.exists():
+        lines = log_csv.read_text().strip().splitlines()
+        print(f"  Header: {lines[0]}")
+        print(f"  Rows: {len(lines) - 1}")
+        print(f"  Last row: {lines[-1]}")
+
+    print(f"training_summary.json exists: {summary_json.exists()}")
+    if summary_json.exists():
+        summary = json.loads(summary_json.read_text())
+        for k, v in summary.items():
+            print(f"  {k}: {v}")
+
+    print(f"best.pt exists: {best_pt.exists()}")
