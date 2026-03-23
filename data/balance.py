@@ -160,7 +160,6 @@ def balance_chips_pipeline(chips: list[Chip],
 # python data/balance.py testing
 if __name__ == "__main__":
 
-    from collections import Counter
     from data_io.raster import read_all_images
     from data_io.vector import parse_classes_file, read_geojson
     from tiling.positive import extract_positive_chips

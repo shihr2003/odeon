@@ -104,6 +104,7 @@ class BalanceConfig:
     oversample_ratio: float = 1             # 1 = no oversampling
     undersample_ratio: float = 1            # 1 = no undersampling
     auto_ratio: bool = True                 # automatically determines an over/undersample ratio
+    fl_gamma: float = 0
     # to do: SMOTE??
 
 @dataclass
@@ -115,9 +116,10 @@ class SplitConfig:
     stratify_by_class: bool = True                  # important for archaeological app
     random_seed: int = 42
     # auto generated
-    test_ratio: float = 1 - train_ratio - val_ratio
+    test_ratio: float = 0.1
 
     def __post_init__(self):
+        self.test_ratio = 1.0 - self.train_ratio - self.val_ratio
         if self.test_ratio < 0:
             raise ValueError('test_ratio must be non-negative: check train & val ratios')
 
