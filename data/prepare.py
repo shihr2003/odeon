@@ -133,7 +133,6 @@ def write_data_yaml(prepared_out_dir: Path,
                     train_path: Path,
                     val_path: Path,
                     test_path: Path,
-                    channels: int = 1
                     ) -> Path:
     """
     Write data.yaml for yolo format (for now). Returns path to data.yaml in the out_dir folder.
@@ -143,7 +142,6 @@ def write_data_yaml(prepared_out_dir: Path,
         "train": str(train_path),
         "val": str(val_path),
         "test": str(test_path),
-        "ch": channels,
         "nc": len(classes),
         "names": {cls.class_id: cls.class_name for cls in classes},
         "class_weights": {cls.class_id: cls.weight for cls in classes},

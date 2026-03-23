@@ -148,73 +148,139 @@ def train(data_yaml: Path,
         )
 
 
-# python train/trainer.py testing
+# python train/trainer.py — full pipeline test
 if __name__ == "__main__":
+    from collections import Counter, defaultdict
 
+    from config import *
+    from data_io.raster import read_all_images
+    from data_io.vector import parse_classes_file, read_geojson
+    from tiling.positive import extract_positive_chips
+    from tiling.negative import extract_neg_centers
+    from data.prepare import (
+        create_prepared_dirs, split_dataset, format_yolo, write_data_yaml, _class_key,
+    )
+    from data.augment import augment_training_data
     from models.yolo import get_available_variants
 
-    # --- Test paths ---
+    # ── Paths & configs ──────────────────────────────────────────────
     dev_dir = Path("/Users/yesac/Schmidt/ODEON/dev_testing")
-    prepared_dir_test = dev_dir / "prepared_test"
-    data_yaml_test = prepared_dir_test / "data.yaml"
-    weights_dir_test = dev_dir / "weights_test"
-    logs_dir_test = dev_dir / "logs_test"
+    label_path      = dev_dir / "labels_03191600.geojson"
+    classes_file     = Path("/Users/yesac/Schmidt/Outputs/20260316_2CORONA/training_data/classes.txt")
+    images_src_dir   = Path("/Users/yesac/Schmidt/20260319_test_CORONA/input/")
 
-    # --- Test 1: get_available_variants ---
-    print("--- Test 1: get_available_variants ---")
-    variants = get_available_variants()
-    print(f"Available YOLO variants: {variants}")
+    pos_out_dir      = dev_dir / "pos_trainer_test_0323_1"
+    neg_out_dir      = dev_dir / "neg_trainer_test_0323_1"
+    prepared_dir     = dev_dir / "prepared_trainer_test_0323_1"
+    weights_dir      = dev_dir / "weights_trainer_test_0323_1"
+    logs_dir         = dev_dir / "logs_trainer_test_0323_1"
 
-    # --- Test 2: load_yolo_model ---
-    print("\n--- Test 2: load_yolo_model ---")
-    model_test = load_yolo_model("yolo11m", pretrained=True)
-    print(f"Loaded model: {model_test.model.__class__.__name__}")
-    print(f"Model task: {model_test.task}")
-
-    # --- Test 3: train_yolo (short run) ---
-    print("\n--- Test 3: train_yolo (3 epochs) ---")
-    train_cfg_test = TrainConfig(
+    chip_cfg = ChipConfig(chip_size=512, rand_offset_max=128, nodata_max_fraction=0.25)
+    neg_cfg  = NegSamplingConfig(neg_count=100, min_distance_px=1000)
+    split_cfg = SplitConfig(train_ratio=0.7, val_ratio=0.2, stratify_by_class=True, random_seed=42)
+    aug_cfg  = AugmentationConfig(n_augmentations=2)
+    train_cfg = TrainConfig(
         model_type="yolo",
         epochs=3,
         batch_size=4,
         learning_rate=0.001,
         optimizer="AdamW",
         patience=3,
-        yolo_variant="yolo11n",       # smallest variant for quick test
+        yolo_variant="yolo11n",
         yolo_img_size=512,
     )
-    proj_cfg_test = ProjConfig(
-        project_name="trainer_test",
+    proj_cfg = ProjConfig(
+        project_name="trainer_test_0323",
         output_dir=dev_dir,
         project_dir=dev_dir,
-        input_dir=dev_dir / "input",
+        input_dir=images_src_dir,
         training_dir=dev_dir / "training_data",
         chips_dir=dev_dir / "tiles",
-        pos_chips_dir=dev_dir / "pos",
-        neg_chips_dir=dev_dir / "neg",
-        prepared_dir=prepared_dir_test,
-        weights_dir=weights_dir_test,
-        logs_dir=logs_dir_test,
+        pos_chips_dir=pos_out_dir,
+        neg_chips_dir=neg_out_dir,
+        prepared_dir=prepared_dir,
+        weights_dir=weights_dir,
+        logs_dir=logs_dir,
         pred_dir=dev_dir / "predictions",
     )
 
+    # ── Load source data ─────────────────────────────────────────────
+    images_src = read_all_images(images_src_dir)
+    labels_gdf = read_geojson(label_path)
+    classes    = parse_classes_file(classes_file)
+    print(f"Loaded {len(images_src)} images, {len(labels_gdf)} labels, {len(classes)} classes")
+
+    # ── Step 1: Generate positive chips ──────────────────────────────
+    print("\n--- Step 1: positive chips ---")
+    pos_chips = extract_positive_chips(
+        labels_gdf=labels_gdf,
+        images_src=images_src,
+        chip_cfg=chip_cfg,
+        pos_output_dir=pos_out_dir,
+        model_type="yolo",
+    )
+    print(f"Created {len(pos_chips)} positive chips (3-band RGB)")
+
+    # ── Step 2: Generate negative chips ──────────────────────────────
+    print("\n--- Step 2: negative chips ---")
+    pos_centers = [(c.center_geo[0], c.center_geo[1]) for c in pos_chips]
+    neg_chips = extract_neg_centers(
+        neg_cfg=neg_cfg,
+        images_src=images_src,
+        chip_cfg=chip_cfg,
+        neg_output_dir=neg_out_dir,
+        pos_centers=pos_centers,
+    )
+    print(f"Created {len(neg_chips)} negative chips")
+
+    all_chips: list = pos_chips + neg_chips
+    print(f"Total chips: {len(all_chips)}")
+
+    # ── Step 3: Split dataset ────────────────────────────────────────
+    print("\n--- Step 3: split dataset ---")
+    split_chips = split_dataset(all_chips, split_cfg)
+    split_counts = Counter(c.data_split for c in split_chips)
+    print(f"Split: {dict(split_counts)}")
+
+    # ── Step 4: Format for YOLO & write data.yaml ────────────────────
+    print("\n--- Step 4: format_yolo + write_data_yaml ---")
+    prep_dir = create_prepared_dirs(prepared_dir)
+    format_yolo(split_chips, prep_dir)
+    data_yaml = write_data_yaml(
+        prepared_out_dir=prep_dir,
+        classes=classes,
+        train_path=prep_dir / "train" / "images",
+        val_path=prep_dir / "val" / "images",
+        test_path=prep_dir / "test" / "images",
+    )
+    for split in ("train", "val", "test"):
+        n_img = len(list((prep_dir / split / "images").glob("*.tif")))
+        n_lbl = len(list((prep_dir / split / "labels").glob("*.txt")))
+        print(f"  {split}: {n_img} images, {n_lbl} labels")
+    print(f"data.yaml: {data_yaml}")
+
+    # ── Step 5: Augment training split ───────────────────────────────
+    print("\n--- Step 5: augment training data ---")
+    aug_count = augment_training_data(prep_dir, aug_cfg)
+    n_after = len(list((prep_dir / "train" / "images").glob("*.tif")))
+    print(f"Created {aug_count} augmented chips ({n_after} total train images)")
+
+    # ── Step 6: Train YOLO ───────────────────────────────────────────
+    print("\n--- Step 6: train_yolo (3 epochs) ---")
     device_test = get_device()
     print(f"Device: {device_test}")
-    print(f"data.yaml: {data_yaml_test}")
-    print(f"data.yaml exists: {data_yaml_test.exists()}")
+    best_pt = train_yolo(data_yaml, train_cfg, proj_cfg, device_test)
 
-    best_pt = train_yolo(data_yaml_test, train_cfg_test, proj_cfg_test, device_test)
-
-    # --- Test 4: verify outputs ---
-    print("\n--- Test 4: verify outputs ---")
-    log_csv = logs_dir_test / "training_log.csv"
-    summary_json = logs_dir_test / "training_summary.json"
+    # ── Step 7: Verify outputs ───────────────────────────────────────
+    print("\n--- Step 7: verify outputs ---")
+    log_csv      = logs_dir / "training_log.csv"
+    summary_json = logs_dir / "training_summary.json"
 
     print(f"training_log.csv exists: {log_csv.exists()}")
     if log_csv.exists():
         lines = log_csv.read_text().strip().splitlines()
         print(f"  Header: {lines[0]}")
-        print(f"  Rows: {len(lines) - 1}")
+        print(f"  Rows logged: {len(lines) - 1}")
         print(f"  Last row: {lines[-1]}")
 
     print(f"training_summary.json exists: {summary_json.exists()}")
@@ -224,3 +290,4 @@ if __name__ == "__main__":
             print(f"  {k}: {v}")
 
     print(f"best.pt exists: {best_pt.exists()}")
+    print("\nFull pipeline test complete.")

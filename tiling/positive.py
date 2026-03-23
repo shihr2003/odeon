@@ -123,7 +123,7 @@ def extract_positive_chips(
                 continue
 
         chip_id = f"pos_{idx:05d}"
-        chip_path = pos_output_dir / f"{chip_id}.tif"
+        chip_path = pos_output_dir / f"{chip_id}.png"
         save_chip(chip_array, chip_transform, best_image.crs_epsg, chip_path)
 
         pos_chips.append(

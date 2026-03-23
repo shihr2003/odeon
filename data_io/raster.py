@@ -1,9 +1,10 @@
 """
-Handles all GeoTiff reading. Supports 1-band grayscale and multi-band RGB.
+Handles all GeoTiff reading. Supports 1-band grayscale (converted to 3-band) and multi-band RGB.
 These functions turn meter- and degree-based projection to pixel (col, row).
 Casey Shi
 
-TO DO: expand supported formats for read_all_images()
+TO DO:  Add normalization to uint8.
+        Expand supported formats for read_all_images().
 """
 from config import *
 import rasterio
