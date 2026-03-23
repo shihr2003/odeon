@@ -169,11 +169,11 @@ if __name__ == "__main__":
     classes_file     = Path("/Users/yesac/Schmidt/Outputs/20260316_2CORONA/training_data/classes.txt")
     images_src_dir   = Path("/Users/yesac/Schmidt/20260319_test_CORONA/input/")
 
-    pos_out_dir      = dev_dir / "pos_trainer_test_0323_1"
-    neg_out_dir      = dev_dir / "neg_trainer_test_0323_1"
-    prepared_dir     = dev_dir / "prepared_trainer_test_0323_1"
-    weights_dir      = dev_dir / "weights_trainer_test_0323_1"
-    logs_dir         = dev_dir / "logs_trainer_test_0323_1"
+    pos_out_dir      = dev_dir / "pos_trainer_test_0323_2"
+    neg_out_dir      = dev_dir / "neg_trainer_test_0323_2"
+    prepared_dir     = dev_dir / "prepared_trainer_test_0323_2"
+    weights_dir      = dev_dir / "weights_trainer_test_0323_2"
+    logs_dir         = dev_dir / "logs_trainer_test_0323_2"
 
     chip_cfg = ChipConfig(chip_size=512, rand_offset_max=128, nodata_max_fraction=0.25)
     neg_cfg  = NegSamplingConfig(neg_count=100, min_distance_px=1000)
@@ -254,7 +254,7 @@ if __name__ == "__main__":
         test_path=prep_dir / "test" / "images",
     )
     for split in ("train", "val", "test"):
-        n_img = len(list((prep_dir / split / "images").glob("*.tif")))
+        n_img = len(list((prep_dir / split / "images").glob("*.png")))
         n_lbl = len(list((prep_dir / split / "labels").glob("*.txt")))
         print(f"  {split}: {n_img} images, {n_lbl} labels")
     print(f"data.yaml: {data_yaml}")
@@ -262,7 +262,7 @@ if __name__ == "__main__":
     # ── Step 5: Augment training split ───────────────────────────────
     print("\n--- Step 5: augment training data ---")
     aug_count = augment_training_data(prep_dir, aug_cfg)
-    n_after = len(list((prep_dir / "train" / "images").glob("*.tif")))
+    n_after = len(list((prep_dir / "train" / "images").glob("*.png")))
     print(f"Created {aug_count} augmented chips ({n_after} total train images)")
 
     # ── Step 6: Train YOLO ───────────────────────────────────────────

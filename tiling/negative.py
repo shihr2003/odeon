@@ -149,7 +149,7 @@ def extract_neg_centers(neg_cfg: NegSamplingConfig,
         chip_center_geo = ((minx + maxx) / 2.0, (miny + maxy) / 2.0)
 
         chip_id = f"neg_{idx:05d}"
-        chip_path = neg_output_dir / f"{chip_id}.png"
+        chip_path = neg_output_dir / f"{chip_id}.tif"
         save_chip(chip_array, chip_transform, best_image.crs_epsg, chip_path)
 
         if pos_tree is not None:
@@ -217,7 +217,7 @@ def extract_neg_centers(neg_cfg: NegSamplingConfig,
         chip_center_geo = ((minx + maxx) / 2.0, (miny + maxy) / 2.0)
 
         chip_id = f"neg_{idx:05d}"
-        chip_path = neg_output_dir / f"{chip_id}.png"
+        chip_path = neg_output_dir / f"{chip_id}.tif"
         save_chip(chip_array, chip_transform, best_image.crs_epsg, chip_path)
 
         if pos_tree is not None:

@@ -138,6 +138,7 @@ class TrainConfig:
     dropout: float = 0.0
     num_workers: int = 4
     pin_memory: bool = True
+    random_seed: int = 42
     # YOLO specifics
     yolo_variant: str = "yolo11m"
     yolo_img_size: int = 512

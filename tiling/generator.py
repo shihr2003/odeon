@@ -99,7 +99,7 @@ def save_chip(
     with rasterio.open(
         out_path,
         "w",
-        driver="png",
+        driver="GTiff",
         height=height,
         width=width,
         count=bands,
@@ -160,7 +160,7 @@ if __name__ == "__main__":
                 continue
 
             chip_array, chip_transform, best_image = result
-            chip_name = f"{Path(filename).stem}_chip_{idx:03d}.png"
+            chip_name = f"{Path(filename).stem}_chip_{idx:03d}.tif"
             chip_out_path = out_path_testing / chip_name
             save_chip(chip_array, chip_transform, best_image.crs_epsg, chip_out_path)
 

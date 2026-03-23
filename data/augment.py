@@ -4,7 +4,7 @@ Casey Shi
 """
 from config import *
 import numpy as np
-import rasterio
+import cv2
 import albumentations as A
 
 from data.prepare import read_yolo_labels, write_yolo_labels
@@ -66,7 +66,7 @@ def augment_training_data(prepared_dir: Path,
     labels_dir = prepared_dir / "train" / "labels"
     count = 0
 
-    for img_path in sorted(images_dir.glob("*.tif")):
+    for img_path in sorted(images_dir.glob("*.png")):
         chip_id = img_path.stem
         lbl_path = labels_dir / f"{chip_id}.txt"
         bboxes, class_ids = read_yolo_labels(lbl_path)
@@ -82,9 +82,9 @@ def augment_training_data(prepared_dir: Path,
         bboxes = clamped
 
         # Read image as (H, W, C) for albumentations
-        with rasterio.open(img_path) as src:
-            image = np.transpose(src.read(), (1, 2, 0))     # (C,H,W) -> (H,W,C)
-            profile = src.profile.copy()
+        image = cv2.imread(str(img_path), cv2.IMREAD_UNCHANGED)      # (H, W, C) BGR
+        if image.ndim == 3 and image.shape[2] == 3:
+            image = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)            # convert to RGB for albumentations
 
         for k in range(1, aug_cfg.n_augmentations + 1):
             # Retry up to 5 times if augmentation produces an identical image
@@ -98,13 +98,11 @@ def augment_training_data(prepared_dir: Path,
                 if not np.array_equal(augmented["image"], image):
                     break
 
-            # Save augmented image
+            # Save augmented image as plain PNG via cv2
             aug_id = f"{chip_id}_aug{k}"
-            aug_img_path = images_dir / f"{aug_id}.tif"
-            aug_chw = np.transpose(augmented["image"], (2, 0, 1))
-            profile.update(dtype=aug_chw.dtype)
-            with rasterio.open(aug_img_path, "w", **profile) as dst:
-                dst.write(aug_chw)
+            aug_img_path = images_dir / f"{aug_id}.png"
+            aug_bgr = cv2.cvtColor(augmented["image"], cv2.COLOR_RGB2BGR)
+            cv2.imwrite(str(aug_img_path), aug_bgr)
 
             # Save augmented labels
             write_yolo_labels(
@@ -134,7 +132,7 @@ if __name__ == "__main__":
     labels_dir_test = prepared_dir_test / "train" / "labels"
 
     # Count originals before augmentation
-    orig_images = sorted(images_dir_test.glob("*.tif"))
+    orig_images = sorted(images_dir_test.glob("*.png"))
     orig_labels = sorted(labels_dir_test.glob("*.txt"))
     pos_count = sum(1 for p in orig_labels if p.read_text().strip())
     neg_count = len(orig_labels) - pos_count
@@ -152,7 +150,7 @@ if __name__ == "__main__":
     print(f"Created {aug_count} augmented chips.")
 
     # Count totals after augmentation
-    all_images = sorted(images_dir_test.glob("*.tif"))
+    all_images = sorted(images_dir_test.glob("*.png"))
     all_labels = sorted(labels_dir_test.glob("*.txt"))
     aug_images = [p for p in all_images if "_aug" in p.stem]
     print(f"After augmentation: {len(all_images)} images, {len(all_labels)} labels")

@@ -6,6 +6,9 @@ from config import *
 import shutil
 import random
 import yaml
+import cv2
+import numpy as np
+import rasterio
 from collections import defaultdict
 
 
@@ -115,10 +118,16 @@ def format_yolo(split_chips: list[Chip],
     """
     for chip in split_chips:
         split_dir = prepared_out_dir / chip.data_split
-        img_dst = split_dir / "images" / f"{chip.chip_id}.tif"
+        img_dst = split_dir / "images" / f"{chip.chip_id}.png"
         lbl_dst = split_dir / "labels" / f"{chip.chip_id}.txt"
 
-        shutil.copy2(chip.chip_path, img_dst)                       # uses shutil to copy imgs
+        # Re-save as plain PNG via cv2 to strip geo metadata (avoids YOLO TIFF warnings)
+        with rasterio.open(chip.chip_path) as src:
+            chip_array = src.read()                                  # (C, H, W)
+        img_hwc = np.transpose(chip_array, (1, 2, 0))               # (H, W, C)
+        if img_hwc.shape[2] == 3:
+            img_hwc = cv2.cvtColor(img_hwc, cv2.COLOR_RGB2BGR)      # rasterio reads RGB, cv2 expects BGR
+        cv2.imwrite(str(img_dst), img_hwc)
 
         if isinstance(chip, PosChip) and chip.label_bboxes:
             bboxes = [[xc, yc, w, h] for _, xc, yc, w, h in chip.label_bboxes]
@@ -245,7 +254,7 @@ if __name__ == "__main__":
     format_yolo(split_chips_test, prepared_dir)
 
     for split in ("train", "val", "test"):
-        img_count = len(list((prepared_dir / split / "images").glob("*.tif")))
+        img_count = len(list((prepared_dir / split / "images").glob("*.png")))
         lbl_count = len(list((prepared_dir / split / "labels").glob("*.txt")))
         print(f"  {split}: {img_count} images, {lbl_count} labels")
 
