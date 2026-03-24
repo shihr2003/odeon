@@ -3,6 +3,7 @@ CRS helpers and coordinate conversions (workflow uses pixel instead of meters or
 Casey Shi
 """
 from config import ImageMeta
+import numpy as np
 
 def check_crs_match(epsg_a: int, epsg_b: int) -> bool:
     """Checks if two EPSG codes match."""
