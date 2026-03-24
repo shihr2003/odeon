@@ -142,6 +142,7 @@ class TrainConfig:
     # YOLO specifics
     yolo_variant: str = "yolo11m"
     yolo_img_size: int = 512
+    pretrained: bool = True
     # to do: add a lr scheduler, grad_clipping, other models
 
 @dataclass

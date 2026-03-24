@@ -27,7 +27,7 @@ YOLO_METRIC_KEYS = [
 
 
 def log_epoch_metrics(metrics: dict, epoch: int, log_path: Path) -> None:
-    """Appends one row to training_log.csv with epoch metrics."""
+    """Appends one row to training_log.csv with epoch metrics. Run this at each epoch end."""
     fieldnames = ["epoch"] + YOLO_METRIC_KEYS
     write_header = not log_path.exists()
 
@@ -82,7 +82,8 @@ def train_yolo(data_yaml: Path,
     Trains a YOLO model using the Ultralytics API.
     Returns the path to best.pt.
     """
-    model = load_yolo_model(train_cfg.yolo_variant, pretrained=True)
+    pretrained_setting = train_cfg.pretrained
+    model = load_yolo_model(train_cfg.yolo_variant, pretrained_setting)
 
     # Register per-epoch CSV logging callback
     log_path = proj_cfg.logs_dir / "training_log.csv"
@@ -269,7 +270,7 @@ if __name__ == "__main__":
     print("\n--- Step 6: train_yolo (3 epochs) ---")
     device_test = get_device()
     print(f"Device: {device_test}")
-    best_pt = train_yolo(data_yaml, train_cfg, proj_cfg, device_test)
+    best_pt = train(data_yaml, train_cfg, proj_cfg, device_test)
 
     # ── Step 7: Verify outputs ───────────────────────────────────────
     print("\n--- Step 7: verify outputs ---")
