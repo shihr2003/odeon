@@ -10,24 +10,6 @@ from rasterio.transform import Affine
 from tiling.checks import *
 from utils.geo import *
 
-def normalize_to_rgb(chip_array: np.ndarray) -> np.ndarray:
-    """
-    Ensures chip_array has exactly 3 bands (C, H, W).
-    - 1 band:  duplicate to 3
-    - 2 bands: duplicate first band, then stack with second
-    - 3 bands: pass through
-    - >3 bands: take first 3
-    """
-    bands = chip_array.shape[0]
-    if bands == 3:
-        return chip_array
-    if bands == 1:
-        return np.repeat(chip_array, 3, axis=0)
-    if bands == 2:
-        return np.concatenate([chip_array[0:1]] * 2 + [chip_array[1:2]], axis=0)
-    return chip_array[:3]
-
-
 def generate_chip(
     center_geo: tuple[float, float],
     chip_size_px: int,
