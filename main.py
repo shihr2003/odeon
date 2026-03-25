@@ -3,7 +3,7 @@ ODEON — an Object Detection on Earth Observation for aNtiquity pipeline
 Main entry points (2 - full pipeline and inference only) and pipeline orchestration.
 Author: Casey Shi
 
-TO DO: add auto focal loss gamma value function
+TO DO: add auto focal loss gamma value function; add training-only pipeline.
 """
 
 import sys
@@ -243,9 +243,8 @@ def _ask_split_config() -> SplitConfig:
         print_info(f"Test ratio (auto): [yellow]{test_r:.4f}[/yellow]")
         break
     stratify = prompt_yes_no("Stratify split by class?", default=True)
-    seed = prompt_int("Random seed", default=42, min_val=0)
     return SplitConfig(train_ratio=train_r, val_ratio=val_r,
-                       stratify_by_class=stratify, random_seed=seed)
+                       stratify_by_class=stratify, random_seed=42)
 
 
 def _ask_balance_config() -> BalanceConfig:
@@ -365,7 +364,7 @@ def _ask_train_config() -> TrainConfig:
     train_kwargs["weight_decay"] = prompt_float("Weight decay", default=0.0, min_val=0.0)
     train_kwargs["dropout"] = prompt_float("Dropout", default=0.0, min_val=0.0, max_val=1.0)
     train_kwargs["num_workers"] = prompt_int("Dataloader workers", default=4, min_val=0)
-    train_kwargs["random_seed"] = prompt_int("Random seed", default=42, min_val=0)
+    train_kwargs["random_seed"] = 42                # This default value can be overwritten by the master seed
 
     return TrainConfig(**train_kwargs)
 
@@ -429,6 +428,7 @@ def run_full_pipeline():
     _create_project_dirs(proj_cfg, full=True)
 
     # Master seed — propagated to all random operations for reproducibility
+    print_info(f"Please suggest a random seed to ensure consistency across runs.")
     master_seed = prompt_int("Master random seed (used for all random operations)",
                              default=42, min_val=0)
     print_info(f"Seed [yellow]{master_seed}[/yellow] will be used across all stages.")

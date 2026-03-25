@@ -179,6 +179,7 @@ def extract_neg_centers(neg_cfg: NegSamplingConfig,
     random_created = 0
     consecutive_chip_failures = 0
     max_chip_failures = 200  # safety valve to avoid infinite loop
+    sample_call = 0           # always increments so seed varies even on failure
 
     while random_created < random_target:
         # Sample one valid negative center
@@ -188,8 +189,10 @@ def extract_neg_centers(neg_cfg: NegSamplingConfig,
             min_distance_px=neg_cfg.min_distance_px,
             chip_size_px=chip_cfg.chip_size,
             count=1,
-            seed=seed + idx,  # vary seed per iteration to avoid identical samples
+            seed=seed + sample_call,  # vary seed per attempt (not per success)
         )
+        sample_call += 1
+
         if not candidates:
             print(f"Warning: sample_neg_centers could not find any valid point. Stopping.")
             break

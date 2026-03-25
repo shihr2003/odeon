@@ -15,6 +15,7 @@ def build_augmentation_pipeline(aug_cfg: AugmentationConfig, bbox_format: str="y
     """
     Builds an albumentations Compose pipeline from AugmentationConfig.
     All transforms are bbox-safe via BboxParams with YOLO format.
+    Seed is passed directly to A.Compose so albumentations' internal RNG is reproducible.
     """
     transforms = []
 
@@ -50,7 +51,8 @@ def build_augmentation_pipeline(aug_cfg: AugmentationConfig, bbox_format: str="y
             format=bbox_format,
             label_fields=["class_ids"],
             min_visibility=0.2,         # drop bboxes that lose >80% area
-        )
+        ),
+        seed=aug_cfg.random_seed,
     )
 
 
@@ -71,7 +73,7 @@ def augment_training_data(prepared_dir: Path,
     labels_dir = prepared_dir / "train" / "labels"
     count = 0
 
-    for img_path in sorted(images_dir.glob("*.png")):
+    for img_path in sorted(p for p in images_dir.glob("*.png") if "_aug" not in p.stem):
         chip_id = img_path.stem
         lbl_path = labels_dir / f"{chip_id}.txt"
         bboxes, class_ids = read_yolo_labels(lbl_path)
