@@ -235,10 +235,10 @@ def print_welcome_banner(software_version: str, author_name: str) -> None:
     subtitle.append("E", style="bold cyan")
     subtitle.append("arth ")
     subtitle.append("O", style="bold cyan")
-    subtitle.append("bservation for a")
+    subtitle.append("bservation imagery for a")
     subtitle.append("N", style="bold cyan")
     subtitle.append("tiquity\n")
-    version_line = Text(f"v{software_version}  •  {author_name}", style="dim")
+    version_line = Text(f"v{software_version}  •  Author(s): {author_name}", style="dim")
     console.print()
     console.print(
         Panel(
