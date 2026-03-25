@@ -145,6 +145,9 @@ class TrainConfig:
     yolo_variant: str = "yolo11m"
     yolo_img_size: int = 512
     pretrained: bool = True
+    # RT-DETR specifics
+    rtdetr_variant: str = "rtdetr-l"
+    rtdetr_img_size: int = 640
     # to do: add a lr scheduler, grad_clipping, other models
 
 @dataclass

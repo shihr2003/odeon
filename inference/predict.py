@@ -99,6 +99,9 @@ def predict_tiles(weights_path: Path,
     # Supported model types:
     if model_type.lower() == "yolo":
         model = YOLO(str(weights_path))
+    elif model_type.lower() == "rtdetr":
+        from ultralytics import RTDETR
+        model = RTDETR(str(weights_path))
     else:
         print("Unknown model type:", model_type)
         return results_out

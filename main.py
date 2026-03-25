@@ -37,7 +37,7 @@ from inference.postprocess import filter_by_confidence, merge_chip_predictions, 
 from utils.device import get_device
 
 # Define version specifics
-model_types = ["yolo"]
+model_types = ["yolo", "rtdetr", "UNet (under development)", "FasterRCNN (under development)"]
 ODEON_VERSION = "0.0.2"
 author_name = "SPARCL@Dartmouth"
 
@@ -115,7 +115,7 @@ def _format_for_model(model_type: str, chips, prep_dir: Path, classes) -> Path:
     Returns the path to the model-specific config file (e.g. data.yaml for YOLO).
     Extensible: add elif branches for future model types.
     """
-    if model_type == "yolo":
+    if model_type in ("yolo", "rtdetr"):
         format_yolo(chips, prep_dir)
         return write_data_yaml(
             prepared_out_dir=prep_dir,
@@ -127,7 +127,7 @@ def _format_for_model(model_type: str, chips, prep_dir: Path, classes) -> Path:
     else:
         raise ValueError(
             f"Unsupported model type for formatting: '{model_type}'. "
-            f"Currently supported: 'yolo'"
+            f"Currently supported: 'yolo', 'rtdetr'"
         )
 
 
@@ -349,6 +349,17 @@ def _ask_train_config() -> TrainConfig:
         train_kwargs["yolo_img_size"] = prompt_int("YOLO image size", default=512,
                                                    min_val=64, max_val=2048)
 
+    elif model_type == "rtdetr":
+        from models.rtdetr import get_available_variants as get_rtdetr_variants
+        print_section("RT-DETR Settings")
+        variants = get_rtdetr_variants()
+        default_vi = variants.index("rtdetr-l") if "rtdetr-l" in variants else 0
+        vi = prompt_choice("RT-DETR variant", variants, default=default_vi)
+        train_kwargs["rtdetr_variant"] = variants[vi]
+        train_kwargs["pretrained"] = prompt_yes_no("Use pretrained (COCO) weights?", default=True)
+        train_kwargs["rtdetr_img_size"] = prompt_int("RT-DETR image size", default=512,
+                                                     min_val=64, max_val=2048)
+
     print_section("Hyperparameters")
     train_kwargs["epochs"] = prompt_int("Epochs", default=300, min_val=1)
     train_kwargs["batch_size"] = prompt_int("Batch size", default=16, min_val=1)
@@ -551,7 +562,7 @@ def run_full_pipeline():
         train_cfg.model_type = model_type
 
     proceed = confirm_and_proceed("Training Configuration", {
-        "Model": f"{train_cfg.model_type} / {train_cfg.yolo_variant}",
+        "Model": f"{train_cfg.model_type} / {train_cfg.rtdetr_variant if train_cfg.model_type == 'rtdetr' else train_cfg.yolo_variant}",
         "Pretrained": str(train_cfg.pretrained),
         "Epochs": str(train_cfg.epochs),
         "Batch size": str(train_cfg.batch_size),
