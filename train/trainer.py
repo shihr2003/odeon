@@ -6,7 +6,9 @@ Date: Mar 23, 2026
 
 import csv
 import json
+import random
 import shutil
+import numpy as np
 import torch
 from pathlib import Path
 from datetime import datetime
@@ -82,6 +84,13 @@ def train_yolo(data_yaml: Path,
     Trains a YOLO model using the Ultralytics API.
     Returns the path to best.pt.
     """
+    # Seed all RNG sources for reproducibility
+    random.seed(train_cfg.random_seed)
+    np.random.seed(train_cfg.random_seed)
+    torch.manual_seed(train_cfg.random_seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(train_cfg.random_seed)
+
     pretrained_setting = train_cfg.pretrained
     model = load_yolo_model(train_cfg.yolo_variant, pretrained_setting)
 
@@ -110,6 +119,8 @@ def train_yolo(data_yaml: Path,
         dropout=train_cfg.dropout,
         iou=train_cfg.iou_threshold,
         workers=train_cfg.num_workers,
+        seed=train_cfg.random_seed,
+        deterministic=True,             # CUDA determinism (may reduce performance)
         exist_ok=True,
         verbose=True,
     )

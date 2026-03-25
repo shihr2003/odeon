@@ -428,6 +428,11 @@ def run_full_pipeline():
     print_header(2, T, "Directory Setup")
     _create_project_dirs(proj_cfg, full=True)
 
+    # Master seed — propagated to all random operations for reproducibility
+    master_seed = prompt_int("Master random seed (used for all random operations)",
+                             default=42, min_val=0)
+    print_info(f"Seed [yellow]{master_seed}[/yellow] will be used across all stages.")
+
     # ── 3  Data Import ───────────────────────────────────────────────────────
     print_header(3, T, "Data Import")
     images_dir, labels_path, classes_path = _ask_data_import()
@@ -447,6 +452,7 @@ def run_full_pipeline():
     # ── 4  Chip Generation ───────────────────────────────────────────────────
     print_header(4, T, "Chip Generation")
     chip_cfg, neg_cfg = _ask_chip_config()
+    chip_cfg.random_seed = master_seed
 
     proceed = confirm_and_proceed("Chip Generation", {
         "Chip size": f"{chip_cfg.chip_size}px",
@@ -474,6 +480,7 @@ def run_full_pipeline():
         neg = extract_neg_centers(
             neg_cfg=neg_cfg, images_src=images_src, chip_cfg=chip_cfg,
             neg_output_dir=proj_cfg.neg_chips_dir, pos_centers=pos_centers,
+            seed=master_seed,
         )
         print_info(f"Created {len(neg)} negative chips ({_fmt_time(time.time() - t1)})")
         return pos + neg
@@ -485,6 +492,7 @@ def run_full_pipeline():
     # ── 5  Data Split ────────────────────────────────────────────────────────
     print_header(5, T, "Data Split")
     split_cfg = _ask_split_config()
+    split_cfg.random_seed = master_seed
 
     split_chips = _run_stage("Data Split", split_dataset, all_chips, split_cfg)
     counts = Counter(c.data_split for c in split_chips)
@@ -498,7 +506,7 @@ def run_full_pipeline():
     bal_cfg = _ask_balance_config()
 
     balanced_chips = _run_stage("Class Balancing", balance_chips_pipeline,
-                                split_chips, bal_cfg, classes)
+                                split_chips, bal_cfg, classes, master_seed)
     bal_counts = Counter(c.data_split for c in balanced_chips)
     print_success(
         f"After balancing: train={bal_counts.get('train', 0)}, "
@@ -508,6 +516,7 @@ def run_full_pipeline():
     # ── 7  Augmentation & Data Formatting ────────────────────────────────────
     print_header(7, T, "Augmentation & Data Formatting")
     aug_cfg = _ask_augment_config()
+    aug_cfg.random_seed = master_seed
 
     # We need model_type for formatting; ask now so stage 8 prompt is lighter.
     model_idx = prompt_choice("Target model format", model_types, default=0)
@@ -535,6 +544,7 @@ def run_full_pipeline():
     # ── 8  Training ──────────────────────────────────────────────────────────
     print_header(8, T, "Training")
     train_cfg = _ask_train_config()
+    train_cfg.random_seed = master_seed
     # Override model_type to match formatting choice
     if train_cfg.model_type == model_type:
         print_info("Override model_type to match formatting model choice (stage 7)")
@@ -552,6 +562,7 @@ def run_full_pipeline():
     })
     if not proceed:
         train_cfg = _ask_train_config()
+        train_cfg.random_seed = master_seed
         train_cfg.model_type = model_type
 
     device = get_device()

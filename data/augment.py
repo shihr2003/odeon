@@ -3,6 +3,7 @@ Bbox-safe augmentation using albumentations. Only augments train dataset.
 Casey Shi
 """
 from config import *
+import random
 import numpy as np
 import cv2
 import albumentations as A
@@ -61,6 +62,10 @@ def augment_training_data(prepared_dir: Path,
     For each chip, generates aug_cfg.n_augmentations augmented copies saved alongside originals.
     Returns total number of augmented chips created.
     """
+    # Seed global RNG state for albumentations (which reads from np.random internally)
+    random.seed(aug_cfg.random_seed)
+    np.random.seed(aug_cfg.random_seed)
+
     pipeline = build_augmentation_pipeline(aug_cfg)
     images_dir = prepared_dir / "train" / "images"
     labels_dir = prepared_dir / "train" / "labels"

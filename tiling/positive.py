@@ -80,6 +80,7 @@ def extract_positive_chips(
     pos_output_dir = Path(pos_output_dir)
     pos_output_dir.mkdir(parents=True, exist_ok=True)
     pos_chips: list[PosChip] = []
+    rng = np.random.default_rng(chip_cfg.random_seed)
 
     for idx, row in enumerate(labels_gdf.itertuples(index=False), start=1):
         geometry = row.geometry
@@ -88,8 +89,8 @@ def extract_positive_chips(
 
         center_geo = (geometry.centroid.x, geometry.centroid.y)
         offset_px = (
-            int(np.random.randint(-chip_cfg.rand_offset_max, chip_cfg.rand_offset_max)),
-            int(np.random.randint(-chip_cfg.rand_offset_max, chip_cfg.rand_offset_max)),
+            int(rng.integers(-chip_cfg.rand_offset_max, chip_cfg.rand_offset_max)),
+            int(rng.integers(-chip_cfg.rand_offset_max, chip_cfg.rand_offset_max)),
         )
 
         chip_result = generate_chip(

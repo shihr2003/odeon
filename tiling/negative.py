@@ -20,6 +20,7 @@ def sample_neg_centers(
         chip_size_px: int,
         count: int = 1000,
         max_attempts_per_point: int = 50,
+        seed: int = 42,
 ) -> list[tuple[float, float]]:
     """
     Randomly samples geographic points that are at least min_distance_px from any positive examples.
@@ -57,12 +58,13 @@ def sample_neg_centers(
     else:
         pos_tree = None
 
+    rng = np.random.default_rng(seed)
     neg_centers = []
     consecutive_failures = 0
 
     while len(neg_centers) < count:
-        x = np.random.uniform(sample_minx, sample_maxx)
-        y = np.random.uniform(sample_miny, sample_maxy)
+        x = rng.uniform(sample_minx, sample_maxx)
+        y = rng.uniform(sample_miny, sample_maxy)
         pt = (x, y)
 
         if pos_tree is not None:
@@ -104,7 +106,8 @@ def extract_neg_centers(neg_cfg: NegSamplingConfig,
                         images_src: list[ImageMeta],
                         chip_cfg: ChipConfig,
                         neg_output_dir: Path,
-                        pos_centers: list[tuple[float, float]]
+                        pos_centers: list[tuple[float, float]],
+                        seed: int = 42,
                         ) -> list[NegChip]:
     """
     Reads negative chip sampling configuration, calls sample_neg_centers and load_neg_centers to create a total of neg_count neg centers.
@@ -185,6 +188,7 @@ def extract_neg_centers(neg_cfg: NegSamplingConfig,
             min_distance_px=neg_cfg.min_distance_px,
             chip_size_px=chip_cfg.chip_size,
             count=1,
+            seed=seed + idx,  # vary seed per iteration to avoid identical samples
         )
         if not candidates:
             print(f"Warning: sample_neg_centers could not find any valid point. Stopping.")

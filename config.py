@@ -51,6 +51,7 @@ class ChipConfig:
     chip_size: int                      # in pixels
     rand_offset_max: int = 128          # in pixels
     nodata_max_fraction: float = 0.25   # reject chip if >n% nodata
+    random_seed: int = 42               # reproducibility seed for chip offsets & negative sampling
 
 @dataclass
 class Chip:
@@ -95,6 +96,7 @@ class AugmentationConfig:
     random_contrast: float = 0.2
     gaussian_noise_std: float = 0.02
     n_augmentations: int = 2                        # number of augmented copies per chip
+    random_seed: int = 42                            # reproducibility seed for augmentation
     custom_transforms: Optional[list] = None        # list of torchvision transforms
 
 @dataclass
