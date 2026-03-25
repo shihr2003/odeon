@@ -10,3 +10,4 @@ PyYAML >= 6.0.3
 albumentations >= 2.0.8
 opencv-python >= 4.8        # uses to resave GeoTIFF chips as PNG
 ultralytics >= 8.4.25
+rich >= 13.0
