@@ -12,8 +12,6 @@ from rich.text import Text
 
 console = Console()
 
-ODEON_VERSION = "0.0.2"
-
 
 # ── Print Helpers ────────────────────────────────────────────────────────────
 
@@ -33,7 +31,7 @@ def print_section(title: str) -> None:
 
 
 def print_success(msg: str) -> None:
-    console.print(f"  [green]✔[/green] {msg}")
+    console.print(f"  [green]✔ OK[/green] {msg}")
 
 
 def print_error(msg: str) -> None:
@@ -45,7 +43,7 @@ def print_warning(msg: str) -> None:
 
 
 def print_info(msg: str) -> None:
-    console.print(f"  [blue]ℹ[/blue] {msg}")
+    console.print(f"  [blue]ℹ INFO[/blue] {msg}")
 
 
 def print_step(msg: str) -> None:
@@ -225,7 +223,7 @@ def confirm_and_proceed(title: str, items: dict) -> bool:
 
 # ── Banners ──────────────────────────────────────────────────────────────────
 
-def print_welcome_banner() -> None:
+def print_welcome_banner(software_version: str, author_name: str) -> None:
     """Print the ODEON welcome banner."""
     title = Text()
     title.append("ODEON\n", style="bold cyan")
@@ -240,7 +238,7 @@ def print_welcome_banner() -> None:
     subtitle.append("bservation for a")
     subtitle.append("N", style="bold cyan")
     subtitle.append("tiquity\n")
-    version_line = Text(f"v{ODEON_VERSION}  •  SPARCL @ Dartmouth", style="dim")
+    version_line = Text(f"v{software_version}  •  {author_name}", style="dim")
     console.print()
     console.print(
         Panel(
