@@ -1,19 +1,27 @@
 # ODEON
 
-**Object Detection on Earth Observation for aNtiquity** — a pipeline for training and running object detection models on satellite and aerial imagery, built for archaeological feature detection.
+**Object Detection on Earth Observation for aNtiquity** — a pipeline for training and running object detection models on satellite and aerial imagery, designed specifically for archaeological feature detection.
 
 ODEON handles the full workflow: from raw GeoTIFFs and labeled GeoJSON files to trained models and predictions.
 
 ## Quick Start
 
+First download or clone via git the codebase to your local machine:
 ```bash
-git clone https://github.com/your-username/ODEON.git
-cd ODEON
+git clone https://github.com/shihr2003/ODEON.git
+```
+
+Install the requirements by using the following command:
+```bash
 pip install -r requirements.txt
+```
+
+Run the program:
+```bash
 python main.py
 ```
 
-You'll be prompted to choose between the **full pipeline** (data prep through inference) or **inference only** (run a trained model on new images).
+You'll be prompted to choose between the **full pipeline** (data prep through inference) or **inference only** (run a trained model on new images). We'll add training-only pipeline in the future.
 
 ## What You Need
 
@@ -89,7 +97,7 @@ Archaeological datasets tend to be heavily imbalanced. ODEON offers several stra
 
 ### 6. Augmentation
 
-Generates augmented copies of training chips using bbox-safe transforms via Albumentations.
+Generates augmented copies of **training** chips using bbox-safe transforms via Albumentations.
 
 | Parameter | Default | What it does |
 |-----------|---------|--------------|
