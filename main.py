@@ -8,6 +8,7 @@ TO DO: add auto focal loss gamma value function; add training-only pipeline.
 
 import sys
 import time
+import torch
 from dataclasses import fields
 from pathlib import Path
 from collections import Counter
@@ -362,7 +363,7 @@ def _ask_train_config() -> TrainConfig:
 
     print_section("Hyperparameters")
     train_kwargs["epochs"] = prompt_int("Epochs", default=300, min_val=1)
-    train_kwargs["batch_size"] = prompt_int("Batch size", default=16, min_val=1)
+    train_kwargs["batch_size"] = prompt_int("Batch size", default=-1, min_val=-1)
     train_kwargs["learning_rate"] = prompt_float("Learning rate", default=0.001, min_val=0.0)
 
     optimizers = ["AdamW", "SGD", "Adam"]
@@ -403,7 +404,7 @@ def _ask_inference_config(weights_default: Path = None) -> tuple[InferenceConfig
     overlap = prompt_float("Tile overlap (0–0.5)", default=0.1, min_val=0.0, max_val=0.5)
     conf = prompt_float("Confidence threshold (0–1)", default=0.5, min_val=0.0, max_val=1.0)
     nms_iou = prompt_float("NMS IoU threshold (0–1)", default=0.3, min_val=0.0, max_val=1.0)
-    batch_size = prompt_int("Batch size", default=16, min_val=1)
+    batch_size = prompt_int("Batch size", default=-1, min_val=-1)
 
     inf_cfg = InferenceConfig(batch_size=batch_size, tile_size=tile_size,
                               overlap=overlap, confidence_threshold=conf,
@@ -647,7 +648,7 @@ def run_inference_pipeline():
     overlap = prompt_float("Tile overlap (0–0.5)", default=0.1, min_val=0.0, max_val=0.5)
     conf = prompt_float("Confidence threshold (0–1)", default=0.5, min_val=0.0, max_val=1.0)
     nms_iou = prompt_float("NMS IoU threshold (0–1)", default=0.3, min_val=0.0, max_val=1.0)
-    batch_size = prompt_int("Batch size", default=16, min_val=1)
+    batch_size = prompt_int("Batch size", default=-1, min_val=-1)
 
     inf_cfg = InferenceConfig(batch_size=batch_size, tile_size=tile_size,
                               overlap=overlap, confidence_threshold=conf,
@@ -669,7 +670,7 @@ def run_inference_pipeline():
         overlap = prompt_float("Tile overlap", default=overlap, min_val=0.0, max_val=0.5)
         conf = prompt_float("Confidence threshold", default=conf, min_val=0.0, max_val=1.0)
         nms_iou = prompt_float("NMS IoU threshold", default=nms_iou, min_val=0.0, max_val=1.0)
-        batch_size = prompt_int("Batch size", default=batch_size, min_val=1)
+        batch_size = prompt_int("Batch size", default=batch_size, min_val=-1)
         inf_cfg = InferenceConfig(batch_size=batch_size, tile_size=tile_size,
                                   overlap=overlap, confidence_threshold=conf,
                                   nms_iou_threshold=nms_iou)
@@ -698,6 +699,12 @@ def main():
         print_welcome_banner(software_version=ODEON_VERSION, author_name=author_name)
         mode = _ask_pipeline_mode()
 
+        # Check for CUDA
+        console.print(f"\n  PyTorch version: {torch.__version__}")
+        console.print(f"    CUDA available: {torch.cuda.is_available()}")
+        if torch.cuda.is_available():
+            print_info("Using GPU...")
+
         if mode == "full":
             run_full_pipeline()
         else:
@@ -705,6 +712,7 @@ def main():
 
     except KeyboardInterrupt:
         console.print("\n\n  [yellow]⚠ Pipeline interrupted. Thank you for using ODEON.[/yellow]\n")
+        print_info("Remember: ODEON cannot replace human analysts.")
         sys.exit(1)
 
 
