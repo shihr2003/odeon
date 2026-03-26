@@ -73,7 +73,7 @@ def visualization(imgs: ImageMeta,
                   dpi: int = 100) -> None:
     """Visualize prediction results on the imported images."""
 
-    print(f"Saving visualization for image {ImageMeta.path.name}\nplease wait...")
+    print(f"Saving visualization for image {imgs.path.name}\nplease wait...")
 
     with rasterio.open(imgs.path) as src:
         # Use overviews for downsampled read if available
@@ -99,7 +99,7 @@ def visualization(imgs: ImageMeta,
 
     ax.set_xlabel("X")
     ax.set_ylabel("Y")
-    ax.set_title(f"Predictions — {ImageMeta.path.name} detections")
+    ax.set_title(f"Predictions — {imgs.path.name} detections")
 
     path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(path, dpi=dpi, bbox_inches="tight")

@@ -358,7 +358,7 @@ def _ask_train_config() -> TrainConfig:
         vi = prompt_choice("RT-DETR variant", variants, default=default_vi)
         train_kwargs["rtdetr_variant"] = variants[vi]
         train_kwargs["pretrained"] = prompt_yes_no("Use pretrained (COCO) weights?", default=True)
-        train_kwargs["rtdetr_img_size"] = prompt_int("RT-DETR image size", default=512,
+        train_kwargs["rtdetr_img_size"] = prompt_int("RT-DETR image size", default=640,
                                                      min_val=64, max_val=2048)
 
     print_section("Hyperparameters")
