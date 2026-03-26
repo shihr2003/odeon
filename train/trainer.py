@@ -121,7 +121,7 @@ def train_yolo(data_yaml: Path,
         iou=train_cfg.iou_threshold,
         workers=train_cfg.num_workers,
         seed=train_cfg.random_seed,
-        deterministic=True,             # CUDA determinism (may reduce performance)
+        deterministic=True,             # CUDA determinism
         exist_ok=True,
         verbose=True,
     )
