@@ -40,17 +40,17 @@ ODEON will handle CRS reprojection automatically (matching your labels to the CR
 
 ## Pipeline Stages
 
-### 1. Project Setup
+### 1–2. Project Setup
 
-You pick a project name and output directory. ODEON creates the folder structure including tiles, weights, logs, predictions, etc.
+You pick a project name and output directory. ODEON creates the folder structure.
 
 You'll also set a **master random seed** (default `42`) that ensures consistent results across runs.
 
-### 2. Data Import
+### 3. Data Import
 
 Point ODEON at your raster directory, labels GeoJSON, and classes file. It reads all `.tif` files, parses your labels, and reprojects everything to a common CRS.
 
-### 3. Chip Generation
+### 4. Chip Generation
 
 ODEON cuts your large rasters into training-sized chips.
 
@@ -72,7 +72,7 @@ ODEON cuts your large rasters into training-sized chips.
 
 All chips are saved as geo-referenced GeoTIFFs.
 
-### 4. Data Split
+### 5. Data Split
 
 Splits chips into train, validation, and test sets.
 
@@ -83,7 +83,7 @@ Splits chips into train, validation, and test sets.
 | `test_ratio` | Auto    | Fraction for testing                                                          |
 | `stratify_by_class` | True    | Keeps class distribution (including negative examples) balanced across splits |
 
-### 5. Class Balancing
+### 6. Class Balancing
 
 Archaeological datasets tend to be heavily imbalanced. ODEON offers several strategies you can combine:
 
@@ -95,7 +95,7 @@ Archaeological datasets tend to be heavily imbalanced. ODEON offers several stra
 | Auto ratio | On | Automatically balances classes to the median count   |
 | Focal loss gamma | 0.0 (off) | Focuses training on hard examples (Ultralytics only) |
 
-### 6. Augmentation
+### 7. Augmentation
 
 Generates augmented copies of **training** chips using bbox-safe transforms via Albumentations.
 
@@ -109,7 +109,7 @@ Generates augmented copies of **training** chips using bbox-safe transforms via 
 | `gaussian_noise_std` | 0.02 | Gaussian noise standard deviation |
 | `n_augmentations` | 2 | Augmented copies per training chip |
 
-### 7. Training
+### 8. Training
 
 Pick a model and configure training.
 
@@ -129,7 +129,7 @@ Pick a model and configure training.
 
 Training outputs `best.pt` (model weights), a per-epoch CSV log, and a JSON summary with final metrics.
 
-### 8. Inference
+### 9. Inference
 
 Runs sliding-window inference over full-size raster images.
 
@@ -143,7 +143,7 @@ Runs sliding-window inference over full-size raster images.
 
 Predictions are automatically converted from tile-relative pixel coordinates to full-image geo-coordinates, merged across overlapping tiles, and filtered with per-class NMS.
 
-### 9. Export
+### 10. Export and Visualization
 
 Choose one or more output formats:
 
