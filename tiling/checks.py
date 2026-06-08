@@ -9,9 +9,9 @@ import rasterio
 from rasterio.windows import from_bounds
 
 def compute_nodata_fraction(chip_array: np.ndarray, nodata_value: float) -> float:
-    """computes the fraction of pixels in a given image that are equal to nodata_value"""
+    """computes the fraction of pixels in a given grayscale image that are equal to nodata_value or zero"""
     if nodata_value is None:
-        return 0.0
+        nodata_value = 0
 
     if chip_array.ndim == 3:
         nodata_mask = np.all(chip_array == nodata_value, axis=0)
