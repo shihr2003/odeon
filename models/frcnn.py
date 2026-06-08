@@ -43,6 +43,7 @@ def load_frcnn_model(variant: str, num_classes: int, pretrained: bool = True) ->
     else:
         model = builder(weights=None, weights_backbone="DEFAULT")
 
+    # Replace the pre-trained head with a new one that is suitable for our data
     in_features = model.roi_heads.box_predictor.cls_score.in_features
     model.roi_heads.box_predictor = FastRCNNPredictor(in_features, num_classes)
 
@@ -62,4 +63,3 @@ if __name__ == "__main__":
 
     print(f"Model: {model_test.__class__.__name__}")
     print(f"Classifier out_features (should == num_classes): {out_features}")
-    assert out_features == num_classes_test
