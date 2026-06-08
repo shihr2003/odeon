@@ -6,12 +6,7 @@ Date: June 8, 2026
 from typing import Callable, List
 
 from torch.nn import Module
-from torchvision.models.detection import (
-    fasterrcnn_resnet50_fpn,
-    fasterrcnn_resnet50_fpn_v2,
-    fasterrcnn_mobilenet_v3_large_fpn,
-    fasterrcnn_mobilenet_v3_large_320_fpn,
-)
+from torchvision.models.detection import *
 from torchvision.models.detection.faster_rcnn import FastRCNNPredictor
 
 # Maps a variant name -> its torchvision constructor.
