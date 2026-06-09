@@ -404,7 +404,7 @@ def _ask_inference_config(weights_default: Path = None) -> tuple[InferenceConfig
     overlap = prompt_float("Tile overlap (0–0.5)", default=0.1, min_val=0.0, max_val=0.5)
     conf = prompt_float("Confidence threshold (0–1)", default=0.5, min_val=0.0, max_val=1.0)
     nms_iou = prompt_float("NMS IoU threshold (0–1)", default=0.3, min_val=0.0, max_val=1.0)
-    batch_size = prompt_int("Batch size", default=-1, min_val=-1)
+    batch_size = prompt_int("Batch size", default=8, min_val=-1)
 
     inf_cfg = InferenceConfig(batch_size=batch_size, tile_size=tile_size,
                               overlap=overlap, confidence_threshold=conf,
@@ -648,7 +648,7 @@ def run_inference_pipeline():
     overlap = prompt_float("Tile overlap (0–0.5)", default=0.1, min_val=0.0, max_val=0.5)
     conf = prompt_float("Confidence threshold (0–1)", default=0.5, min_val=0.0, max_val=1.0)
     nms_iou = prompt_float("NMS IoU threshold (0–1)", default=0.3, min_val=0.0, max_val=1.0)
-    batch_size = prompt_int("Batch size", default=-1, min_val=-1)
+    batch_size = prompt_int("Batch size", default=8, min_val=-1)
 
     inf_cfg = InferenceConfig(batch_size=batch_size, tile_size=tile_size,
                               overlap=overlap, confidence_threshold=conf,

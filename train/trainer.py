@@ -2,6 +2,7 @@
 Training pipelines
 Author: Casey Shi
 Date: Mar 23, 2026
+Updated: Jun 9, 2026 (adding F-R-CNN support)
 """
 
 import csv
@@ -13,10 +14,17 @@ import torch
 from pathlib import Path
 from datetime import datetime
 
+from torch.utils.data import DataLoader
+
 from config import TrainConfig, ProjConfig
-from utils.device import get_device
+from utils.device import get_device, is_gpu_device
 from models.yolo import load_yolo_model
 from models.rtdetr import load_rtdetr_model
+from models.frcnn import load_frcnn_model
+from data.coco import yolo_to_coco, CocoDetection, detection_collate_fn
+from train.torch_metrics import (
+    save_sample_batch, plot_training_curves, plot_confusion_matrix,
+)
 
 
 # Logging
@@ -28,10 +36,27 @@ YOLO_METRIC_KEYS = [
     "metrics/mAP50(B)", "metrics/mAP50-95(B)",
 ]
 
+# Metric columns logged by the torchvision detectors (Faster R-CNN / SSD).
+TORCH_DETECTION_METRIC_KEYS = [
+    "train/loss", "val/loss",
+    "val/mAP50", "val/mAP50-95", "val/precision", "val/recall",
+]
 
-def log_epoch_metrics(metrics: dict, epoch: int, log_path: Path) -> None:
+
+def variant_of(train_cfg: TrainConfig) -> str:
+    """Return the variant string for the current model_type."""
+    return {
+        "yolo": train_cfg.yolo_variant,
+        "rtdetr": train_cfg.rtdetr_variant,
+        "frcnn": train_cfg.frcnn_variant,
+    }.get(train_cfg.model_type, train_cfg.yolo_variant)
+
+
+def log_epoch_metrics(metrics: dict, epoch: int, log_path: Path,
+                      metric_keys: list = None) -> None:
     """Appends one row to training_log.csv with epoch metrics. Run this at each epoch end."""
-    fieldnames = ["epoch"] + YOLO_METRIC_KEYS
+    metric_keys = metric_keys if metric_keys is not None else YOLO_METRIC_KEYS
+    fieldnames = ["epoch"] + metric_keys
     write_header = not log_path.exists()
 
     with open(log_path, "a", newline="") as f:
@@ -40,20 +65,25 @@ def log_epoch_metrics(metrics: dict, epoch: int, log_path: Path) -> None:
             writer.writeheader()
 
         row = {"epoch": epoch}
-        for key in YOLO_METRIC_KEYS:
+        for key in metric_keys:
             row[key] = metrics.get(key, "")
         writer.writerow(row)
 
 
-def save_training_summary(results, train_cfg: TrainConfig, proj_cfg: ProjConfig) -> Path:
-    """Saves a summary JSON after training completes. Returns path to the JSON."""
+def save_training_summary(results, train_cfg: TrainConfig, proj_cfg: ProjConfig,
+                          extra: dict = None) -> Path:
+    """
+    Saves a summary JSON after training completes. Returns path to the JSON.
+    `results` is the Ultralytics results object (yolo/rtdetr) or None (torch models);
+    `extra` lets torch trainers add their own fields (e.g. best_val_loss).
+    """
     results_dict = results.results_dict if hasattr(results, "results_dict") else {}
     save_dir = Path(results.save_dir) if hasattr(results, "save_dir") else None
 
     summary = {
         "project": proj_cfg.project_name,
         "model_type": train_cfg.model_type,
-        "variant": train_cfg.rtdetr_variant if train_cfg.model_type == "rtdetr" else train_cfg.yolo_variant,
+        "variant": variant_of(train_cfg),
         "epochs": train_cfg.epochs,
         "batch_size": train_cfg.batch_size,
         "learning_rate": train_cfg.learning_rate,
@@ -65,6 +95,8 @@ def save_training_summary(results, train_cfg: TrainConfig, proj_cfg: ProjConfig)
         "save_dir": str(save_dir) if save_dir else None,
         "timestamp": datetime.now().isoformat(),
     }
+    if extra:
+        summary.update(extra)
 
     proj_cfg.logs_dir.mkdir(parents=True, exist_ok=True)
     summary_path = proj_cfg.logs_dir / "training_summary.json"
@@ -200,6 +232,287 @@ def train_rtdetr(data_yaml: Path,
     return best_dst
 
 
+# Faster R-CNN training (torchvision)
+
+def _build_optimizer(params, train_cfg: TrainConfig):
+    """Build a torch optimizer from TrainConfig (AdamW / Adam / SGD)."""
+    name = train_cfg.optimizer.lower()
+    if name == "sgd":
+        return torch.optim.SGD(params, lr=train_cfg.learning_rate, momentum=0.9,
+                               weight_decay=train_cfg.weight_decay)
+    if name == "adam":
+        return torch.optim.Adam(params, lr=train_cfg.learning_rate,
+                                weight_decay=train_cfg.weight_decay)
+    return torch.optim.AdamW(params, lr=train_cfg.learning_rate,
+                             weight_decay=train_cfg.weight_decay)
+
+
+@torch.no_grad()
+def _val_loss(model, loader, device) -> float:
+    """
+    Mean validation loss
+    """
+    if loader is None:
+        return float("nan")
+    model.train()
+    total, n = 0.0, 0
+    for images, targets in loader:
+        images = [img.to(device) for img in images]
+        targets = [{k: v.to(device) for k, v in t.items()} for t in targets]
+        loss_dict = model(images, targets)
+        total += float(sum(loss_dict.values()).item())
+        n += 1
+    return total / max(n, 1)
+
+
+@torch.no_grad()
+def _evaluate_coco(model, val_ds, coco_gt, device,
+                   conf_threshold: float = 0.5, iou_threshold: float = 0.5) -> dict:
+    """
+    Evaluate the model on the validation set in a single inference pass.
+
+    Returns {"val/mAP50", "val/mAP50-95", "val/precision", "val/recall"}.
+    - mAP comes from pycocotools COCOeval (confidence-independent, IoU .50:.95 and .50).
+    - precision/recall come from a fixed-threshold greedy match (conf >= conf_threshold,
+      IoU >= iou_threshold), aggregated over all val images/classes — the same notion as
+      the confusion matrix, and what's intuitive to read.
+    """
+    import contextlib
+    import io
+    from pycocotools.cocoeval import COCOeval
+    from torchvision.ops import box_iou
+
+    model.eval()
+    detections = []
+    tp = fp = fn = 0
+
+    for i in range(len(val_ds)):
+        image, target = val_ds[i]
+        img_id = int(target["image_id"])
+        out = model([image.to(device)])[0]
+
+        boxes = out["boxes"].cpu()
+        scores = out["scores"].cpu()
+        labels = out["labels"].cpu()
+
+        # COCO detections (all predictions, every score) for mAP
+        for (x1, y1, x2, y2), s, lab in zip(boxes.tolist(), scores.tolist(), labels.tolist()):
+            detections.append({
+                "image_id": img_id,
+                "category_id": int(lab),                 # labels already == category_id
+                "bbox": [x1, y1, x2 - x1, y2 - y1],
+                "score": float(s),
+            })
+
+        # Fixed-threshold precision/recall via greedy, class-aware IoU matching
+        keep = scores >= conf_threshold
+        p_boxes, p_labels = boxes[keep], labels[keep]
+        g_boxes, g_labels = target["boxes"], target["labels"]
+        ious = box_iou(p_boxes, g_boxes).numpy() if len(p_boxes) and len(g_boxes) else None
+
+        matched = set()
+        for pi in range(len(p_boxes)):                   # preds already sorted by score desc
+            best_j, best_iou = -1, iou_threshold
+            for gj in range(len(g_boxes)):
+                if gj in matched or int(p_labels[pi]) != int(g_labels[gj]):
+                    continue
+                if ious is not None and ious[pi, gj] >= best_iou:
+                    best_iou, best_j = ious[pi, gj], gj
+            if best_j >= 0:
+                matched.add(best_j)
+                tp += 1
+            else:
+                fp += 1
+        fn += len(g_boxes) - len(matched)
+
+    precision = tp / (tp + fp) if (tp + fp) else 0.0
+    recall = tp / (tp + fn) if (tp + fn) else 0.0
+
+    map50 = map5095 = 0.0
+    if detections:
+        coco_dt = coco_gt.loadRes(detections)
+        evaluator = COCOeval(coco_gt, coco_dt, iouType="bbox")
+        with contextlib.redirect_stdout(io.StringIO()):   # silence COCOeval's table
+            evaluator.evaluate()
+            evaluator.accumulate()
+            evaluator.summarize()
+        map5095 = float(evaluator.stats[0])               # AP @[.50:.95]
+        map50 = float(evaluator.stats[1])                 # AP @.50
+
+    return {
+        "val/mAP50": map50,
+        "val/mAP50-95": map5095,
+        "val/precision": precision,
+        "val/recall": recall,
+    }
+
+
+def _train_progress(epoch: int, epochs: int, done: int, total: int, avg_loss: float) -> None:
+    """Live per-batch training bar (carriage-return, no newline until epoch end)."""
+    pct = done / total if total else 1.0
+    filled = int(30 * pct)
+    bar = "█" * filled + "░" * (30 - filled)
+    print(f"\r  Epoch {epoch}/{epochs} |{bar}| {done}/{total} batches  "
+          f"loss={avg_loss:.4f}", end="", flush=True)
+    if done == total:
+        print()
+
+
+def train_frcnn(prepared_dir: Path,
+                train_cfg: TrainConfig,
+                proj_cfg: ProjConfig,
+                device: torch.device
+                ) -> Path:
+    """
+    Trains a Faster R-CNN model on the COCO-formatted prepared directory.
+    `prepared_dir` holds <split>/images and <split>/annotations.json.
+    Returns the path to best.pt (a bundle: state_dict + metadata for inference).
+    """
+    prepared_dir = Path(prepared_dir)
+
+    # Seed all RNG sources for reproducibility
+    random.seed(train_cfg.random_seed)
+    np.random.seed(train_cfg.random_seed)
+    torch.manual_seed(train_cfg.random_seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(train_cfg.random_seed)
+
+    train_json = prepared_dir / "train" / "annotations.json"
+    val_json = prepared_dir / "val" / "annotations.json"
+    if not train_json.exists():
+        raise FileNotFoundError(
+            f"COCO annotations not found: {train_json}. "
+            f"Run yolo_to_coco(prepared_dir, classes) before training."
+        )
+
+    # Derive class info from the COCO categories (category_id == class_id + 1).
+    categories = json.loads(train_json.read_text())["categories"]
+    class_names = {c["id"]: c["name"] for c in categories}
+    num_classes = len(categories) + 1                        # + background
+
+    model = load_frcnn_model(train_cfg.frcnn_variant, num_classes, train_cfg.pretrained)
+    model.to(device)
+
+    # Datasets / loaders
+    batch = train_cfg.batch_size if train_cfg.batch_size and train_cfg.batch_size > 0 else 8
+    pin = is_gpu_device(device)
+    train_ds = CocoDetection(prepared_dir / "train" / "images", train_json)
+    train_loader = DataLoader(train_ds, batch_size=batch, shuffle=True,
+                              num_workers=train_cfg.num_workers, pin_memory=pin,
+                              collate_fn=detection_collate_fn)
+    val_ds = val_loader = coco_gt = None
+    if val_json.exists():
+        val_ds = CocoDetection(prepared_dir / "val" / "images", val_json)
+        val_loader = DataLoader(val_ds, batch_size=batch, shuffle=False,
+                                num_workers=train_cfg.num_workers, pin_memory=pin,
+                                collate_fn=detection_collate_fn)
+        # Build the COCO ground-truth once (reused every epoch for mAP).
+        import contextlib, io
+        from pycocotools.coco import COCO
+        with contextlib.redirect_stdout(io.StringIO()):
+            coco_gt = COCO(str(val_json))
+
+    optimizer = _build_optimizer([p for p in model.parameters() if p.requires_grad], train_cfg)
+
+    proj_cfg.logs_dir.mkdir(parents=True, exist_ok=True)
+    proj_cfg.weights_dir.mkdir(parents=True, exist_ok=True)
+    log_path = proj_cfg.logs_dir / "training_log.csv"
+    best_dst = proj_cfg.weights_dir / "best.pt"
+
+    # Pre-training diagnostic: inputs + ground-truth boxes (Ultralytics train_batch0).
+    save_sample_batch(train_ds, proj_cfg.logs_dir / "train_batch0.png",
+                      n=train_cfg.n_log_samples, class_names=class_names)
+
+    def _save_bundle():
+        torch.save({
+            "model_type": "frcnn",
+            "variant": train_cfg.frcnn_variant,
+            "num_classes": num_classes,
+            "class_names": class_names,
+            "state_dict": model.state_dict(),
+        }, best_dst)
+
+    # Higher-is-better score for checkpointing: val mAP50 if we have a val set,
+    # else negative train loss (so "maximize" still works without a val set).
+    best_score = float("-inf")
+    epochs_no_improve = 0
+
+    total_batches = len(train_loader)
+    for epoch in range(train_cfg.epochs):
+        model.train()
+        running, nb = 0.0, 0
+        for images, targets in train_loader:
+            images = [img.to(device) for img in images]
+            targets = [{k: v.to(device) for k, v in t.items()} for t in targets]
+
+            loss_dict = model(images, targets)
+            loss = sum(loss_dict.values())
+
+            optimizer.zero_grad()
+            loss.backward()
+            optimizer.step()
+
+            running += float(loss.item())
+            nb += 1
+            _train_progress(epoch + 1, train_cfg.epochs, nb, total_batches,
+                            running / nb)
+
+        train_loss = running / max(nb, 1)
+        val_loss = _val_loss(model, val_loader, device)
+
+        metrics = {"train/loss": train_loss, "val/loss": val_loss}
+        if val_ds is not None:
+            metrics.update(_evaluate_coco(model, val_ds, coco_gt, device,
+                                          iou_threshold=train_cfg.iou_threshold))
+
+        log_epoch_metrics(metrics, epoch, log_path, TORCH_DETECTION_METRIC_KEYS)
+        if val_ds is not None:
+            print(f"    -> train/loss={train_loss:.4f}  val/loss={val_loss:.4f}  "
+                  f"mAP50={metrics['val/mAP50']:.4f}  mAP50-95={metrics['val/mAP50-95']:.4f}  "
+                  f"P={metrics['val/precision']:.4f}  R={metrics['val/recall']:.4f}")
+        else:
+            print(f"    -> train/loss={train_loss:.4f}")
+
+        # Checkpoint / early stopping on val mAP50 (or -train_loss without a val set).
+        score = metrics["val/mAP50"] if val_ds is not None else -train_loss
+        if score > best_score:
+            best_score = score
+            epochs_no_improve = 0
+            _save_bundle()
+        else:
+            epochs_no_improve += 1
+            if epochs_no_improve >= train_cfg.patience:
+                print(f"  early stopping at epoch {epoch + 1} (no improvement "
+                      f"for {train_cfg.patience} epochs)")
+                break
+
+    # Reload best weights for the final diagnostics.
+    if best_dst.exists():
+        model.load_state_dict(torch.load(best_dst, map_location=device)["state_dict"])
+
+    # Post-training diagnostics (don't let a plotting error abort training).
+    try:
+        plot_training_curves(log_path, proj_cfg.logs_dir / "results.png",
+                             TORCH_DETECTION_METRIC_KEYS)
+        if val_ds is not None:
+            save_sample_batch(val_ds, proj_cfg.logs_dir / "val_pred.png",
+                              n=train_cfg.n_log_samples, model=model, device=device,
+                              class_names=class_names,
+                              score_threshold=train_cfg.iou_threshold)
+            plot_confusion_matrix(val_ds, model, class_names,
+                                  proj_cfg.logs_dir / "confusion_matrix.png",
+                                  device=device, iou_threshold=train_cfg.iou_threshold)
+    except Exception as e:
+        print(f"  [warn] diagnostics failed: {e}")
+
+    summary_extra = {"best_val_mAP50": best_score} if val_ds is not None else {}
+    save_training_summary(None, train_cfg, proj_cfg, extra=summary_extra)
+    print(f"Training complete. Best weights: {best_dst}  (best val/mAP50={best_score:.4f})"
+          if val_ds is not None else
+          f"Training complete. Best weights: {best_dst}")
+    return best_dst
+
+
 # Top-level train() function
 
 def train(data_yaml: Path,
@@ -218,153 +531,11 @@ def train(data_yaml: Path,
         return train_yolo(data_yaml, train_cfg, proj_cfg, device)
     elif train_cfg.model_type == "rtdetr":
         return train_rtdetr(data_yaml, train_cfg, proj_cfg, device)
+    elif train_cfg.model_type == "frcnn":
+        # For torch models the data_yaml is the prepared dir (holds COCO jsons).
+        return train_frcnn(data_yaml, train_cfg, proj_cfg, device)
     else:
         raise ValueError(
             f"Unsupported model type: '{train_cfg.model_type}'. "
-            f"Currently supported: 'yolo', 'rtdetr'"
+            f"Currently supported: 'yolo', 'rtdetr', 'frcnn'"
         )
-
-
-# python train/trainer.py — full pipeline test
-if __name__ == "__main__":
-    from collections import Counter, defaultdict
-
-    from config import *
-    from data_io.raster import read_all_images
-    from data_io.vector import parse_classes_file, read_geojson
-    from tiling.positive import extract_positive_chips
-    from tiling.negative import extract_neg_centers
-    from data.prepare import (
-        create_prepared_dirs, split_dataset, format_yolo, write_data_yaml, _class_key,
-    )
-    from data.augment import augment_training_data
-    from models.yolo import get_available_variants
-
-    # ── Paths & configs ──────────────────────────────────────────────
-    dev_dir = Path("/Users/yesac/Schmidt/ODEON/dev_testing")
-    label_path      = dev_dir / "labels_03191600.geojson"
-    classes_file     = Path("/Users/yesac/Schmidt/Outputs/20260316_2CORONA/training_data/classes.txt")
-    images_src_dir   = Path("/Users/yesac/Schmidt/20260319_test_CORONA/input/")
-
-    pos_out_dir      = dev_dir / "pos_trainer_test_0323_2"
-    neg_out_dir      = dev_dir / "neg_trainer_test_0323_2"
-    prepared_dir     = dev_dir / "prepared_trainer_test_0323_2"
-    weights_dir      = dev_dir / "weights_trainer_test_0323_2"
-    logs_dir         = dev_dir / "logs_trainer_test_0323_2"
-
-    chip_cfg = ChipConfig(chip_size=512, rand_offset_max=128, nodata_max_fraction=0.25)
-    neg_cfg  = NegSamplingConfig(neg_count=100, min_distance_px=1000)
-    split_cfg = SplitConfig(train_ratio=0.7, val_ratio=0.2, stratify_by_class=True, random_seed=42)
-    aug_cfg  = AugmentationConfig(n_augmentations=2)
-    train_cfg = TrainConfig(
-        model_type="yolo",
-        epochs=3,
-        batch_size=4,
-        learning_rate=0.001,
-        optimizer="AdamW",
-        patience=3,
-        yolo_variant="yolo11n",
-        yolo_img_size=512,
-    )
-    proj_cfg = ProjConfig(
-        project_name="trainer_test_0323",
-        output_dir=dev_dir,
-        project_dir=dev_dir,
-        input_dir=images_src_dir,
-        training_dir=dev_dir / "training_data",
-        chips_dir=dev_dir / "tiles",
-        pos_chips_dir=pos_out_dir,
-        neg_chips_dir=neg_out_dir,
-        prepared_dir=prepared_dir,
-        weights_dir=weights_dir,
-        logs_dir=logs_dir,
-        pred_dir=dev_dir / "predictions",
-    )
-
-    # ── Load source data ─────────────────────────────────────────────
-    images_src = read_all_images(images_src_dir)
-    labels_gdf = read_geojson(label_path)
-    classes    = parse_classes_file(classes_file)
-    print(f"Loaded {len(images_src)} images, {len(labels_gdf)} labels, {len(classes)} classes")
-
-    # ── Step 1: Generate positive chips ──────────────────────────────
-    print("\n--- Step 1: positive chips ---")
-    pos_chips = extract_positive_chips(
-        labels_gdf=labels_gdf,
-        images_src=images_src,
-        chip_cfg=chip_cfg,
-        pos_output_dir=pos_out_dir,
-        model_type="yolo",
-    )
-    print(f"Created {len(pos_chips)} positive chips (3-band RGB)")
-
-    # ── Step 2: Generate negative chips ──────────────────────────────
-    print("\n--- Step 2: negative chips ---")
-    pos_centers = [(c.center_geo[0], c.center_geo[1]) for c in pos_chips]
-    neg_chips = extract_neg_centers(
-        neg_cfg=neg_cfg,
-        images_src=images_src,
-        chip_cfg=chip_cfg,
-        neg_output_dir=neg_out_dir,
-        pos_centers=pos_centers,
-    )
-    print(f"Created {len(neg_chips)} negative chips")
-
-    all_chips: list = pos_chips + neg_chips
-    print(f"Total chips: {len(all_chips)}")
-
-    # ── Step 3: Split dataset ────────────────────────────────────────
-    print("\n--- Step 3: split dataset ---")
-    split_chips = split_dataset(all_chips, split_cfg)
-    split_counts = Counter(c.data_split for c in split_chips)
-    print(f"Split: {dict(split_counts)}")
-
-    # ── Step 4: Format for YOLO & write data.yaml ────────────────────
-    print("\n--- Step 4: format_yolo + write_data_yaml ---")
-    prep_dir = create_prepared_dirs(prepared_dir)
-    format_yolo(split_chips, prep_dir)
-    data_yaml = write_data_yaml(
-        prepared_out_dir=prep_dir,
-        classes=classes,
-        train_path=prep_dir / "train" / "images",
-        val_path=prep_dir / "val" / "images",
-        test_path=prep_dir / "test" / "images",
-    )
-    for split in ("train", "val", "test"):
-        n_img = len(list((prep_dir / split / "images").glob("*.png")))
-        n_lbl = len(list((prep_dir / split / "labels").glob("*.txt")))
-        print(f"  {split}: {n_img} images, {n_lbl} labels")
-    print(f"data.yaml: {data_yaml}")
-
-    # ── Step 5: Augment training split ───────────────────────────────
-    print("\n--- Step 5: augment training data ---")
-    aug_count = augment_training_data(prep_dir, aug_cfg)
-    n_after = len(list((prep_dir / "train" / "images").glob("*.png")))
-    print(f"Created {aug_count} augmented chips ({n_after} total train images)")
-
-    # ── Step 6: Train YOLO ───────────────────────────────────────────
-    print("\n--- Step 6: train_yolo (3 epochs) ---")
-    device_test = get_device()
-    print(f"Device: {device_test}")
-    best_pt = train(data_yaml, train_cfg, proj_cfg, device_test)
-
-    # ── Step 7: Verify outputs ───────────────────────────────────────
-    print("\n--- Step 7: verify outputs ---")
-    log_csv      = logs_dir / "training_log.csv"
-    summary_json = logs_dir / "training_summary.json"
-
-    print(f"training_log.csv exists: {log_csv.exists()}")
-    if log_csv.exists():
-        lines = log_csv.read_text().strip().splitlines()
-        print(f"  Header: {lines[0]}")
-        print(f"  Rows logged: {len(lines) - 1}")
-        print(f"  Last row: {lines[-1]}")
-
-    print(f"training_summary.json exists: {summary_json.exists()}")
-    if summary_json.exists():
-        summary = json.loads(summary_json.read_text())
-        for k, v in summary.items():
-            print(f"  {k}: {v}")
-
-    print(f"best.pt exists: {best_pt.exists()}")
-    print("\nFull pipeline test complete.")

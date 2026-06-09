@@ -148,6 +148,10 @@ class TrainConfig:
     # RT-DETR specifics
     rtdetr_variant: str = "rtdetr-l"
     rtdetr_img_size: int = 640
+    # F-R-CNN specifics
+    frcnn_variant: str = "fasterrcnn_resnet50_fpn"
+    frcnn_img_size: int = 512
+    n_log_samples: int = 8 # How many chips to draw in the train_batch mosaics
     # to do: add a lr scheduler, grad_clipping, other models
 
 @dataclass
