@@ -30,16 +30,17 @@ from data_io.export import pred_to_geodf, export_geojson, export_csv, visualizat
 from tiling.positive import extract_positive_chips
 from tiling.negative import extract_neg_centers
 from data.prepare import create_prepared_dirs, split_dataset, format_yolo, write_data_yaml
+from data.coco import yolo_to_coco
 from data.balance import balance_chips_pipeline
 from data.augment import augment_training_data
-from train.trainer import train
+from train.trainer import train, variant_of
 from inference.predict import predict_tiles
 from inference.postprocess import filter_by_confidence, merge_chip_predictions, apply_nms
 from utils.device import get_device
 
 # Define version specifics
-model_types = ["yolo", "rtdetr", "UNet (under development)", "FasterRCNN (under development)"]
-ODEON_VERSION = "0.0.2"
+model_types = ["yolo", "rtdetr", "frcnn", "SSD (under development)"]
+ODEON_VERSION = "0.2.00"
 author_name = "SPARCL@Dartmouth"
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -125,10 +126,16 @@ def _format_for_model(model_type: str, chips, prep_dir: Path, classes) -> Path:
             val_path=prep_dir / "val" / "images",
             test_path=prep_dir / "test" / "images",
         )
+    elif model_type == "frcnn":
+        # Faster R-CNN reuses the YOLO on-disk layout (so augmentation still works);
+        # the COCO annotations.json files are written afterwards (post-augmentation)
+        # by yolo_to_coco(). The prepared dir itself is the "config path".
+        format_yolo(chips, prep_dir)
+        return prep_dir
     else:
         raise ValueError(
             f"Unsupported model type for formatting: '{model_type}'. "
-            f"Currently supported: 'yolo', 'rtdetr'"
+            f"Currently supported: 'yolo', 'rtdetr', 'frcnn'"
         )
 
 
@@ -361,6 +368,18 @@ def _ask_train_config() -> TrainConfig:
         train_kwargs["rtdetr_img_size"] = prompt_int("RT-DETR image size", default=640,
                                                      min_val=64, max_val=2048)
 
+    elif model_type == "frcnn":
+        from models.frcnn import get_available_variants as get_frcnn_variants
+        print_section("Faster R-CNN Settings")
+        variants = get_frcnn_variants()
+        default_vi = (variants.index("fasterrcnn_resnet50_fpn")
+                      if "fasterrcnn_resnet50_fpn" in variants else 0)
+        vi = prompt_choice("Faster R-CNN variant", variants, default=default_vi)
+        train_kwargs["frcnn_variant"] = variants[vi]
+        train_kwargs["pretrained"] = prompt_yes_no("Use pretrained (COCO) weights?", default=True)
+        train_kwargs["frcnn_img_size"] = prompt_int("Faster R-CNN image size", default=512,
+                                                    min_val=64, max_val=2048)
+
     print_section("Hyperparameters")
     train_kwargs["epochs"] = prompt_int("Epochs", default=300, min_val=1)
     train_kwargs["batch_size"] = prompt_int("Batch size", default=-1, min_val=-1)
@@ -548,6 +567,12 @@ def run_full_pipeline():
         aug_count = augment_training_data(prep_dir, aug_cfg)
         n_train = len(list((prep_dir / "train" / "images").glob("*.png")))
         print_info(f"Created {aug_count} augmented chips ({n_train} total train images)")
+
+        # Faster R-CNN: convert the (now augmented) YOLO dataset to COCO annotations.
+        if model_type == "frcnn":
+            print_step("Converting labels to COCO format...")
+            yolo_to_coco(prep_dir, classes)
+
         return config_path
 
     data_yaml = _run_stage("Augmentation & Formatting", _prepare_and_augment)
@@ -563,7 +588,7 @@ def run_full_pipeline():
         train_cfg.model_type = model_type
 
     proceed = confirm_and_proceed("Training Configuration", {
-        "Model": f"{train_cfg.model_type} / {train_cfg.rtdetr_variant if train_cfg.model_type == 'rtdetr' else train_cfg.yolo_variant}",
+        "Model": f"{train_cfg.model_type} / {variant_of(train_cfg)}",
         "Pretrained": str(train_cfg.pretrained),
         "Epochs": str(train_cfg.epochs),
         "Batch size": str(train_cfg.batch_size),

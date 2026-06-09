@@ -12,4 +12,5 @@ albumentations >= 2.0.8
 opencv-python >= 4.8        # uses to resave GeoTIFF chips as PNG
 ultralytics >= 8.4.25
 rich >= 13.0
-pycocotools >= 2.0.11
+pycocotools >= 2.0.11       # COCO mAP eval for torchvision detectors (Faster R-CNN)
+matplotlib >= 3.5           # training curves / diagnostics + prediction visualization
