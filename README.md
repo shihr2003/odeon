@@ -11,7 +11,7 @@ First download or clone via git the codebase to your local machine:
 git clone https://github.com/shihr2003/ODEON.git
 ```
 
-Install the requirements by using the following command:
+Install the requirements by using the following command (or in a conda env):
 ```bash
 pip install -r requirements.txt
 ```
@@ -117,7 +117,7 @@ Pick a model and configure training.
 |-----------|---------|--------------|
 | `model_type` | yolo    | `yolo` or `rtdetr` |
 | `epochs` | 300     | Training epochs |
-| `batch_size` | 16      | Batch size (-1 for auto based on GPU memory) |
+| `batch_size` | -1      | Batch size (-1 for auto based on GPU memory) |
 | `learning_rate` | 0.001   | Initial learning rate |
 | `optimizer` | AdamW   | AdamW, SGD, or Adam |
 | `patience` | 10      | Early stopping patience (epochs without improvement) |
@@ -139,7 +139,7 @@ Runs sliding-window inference over full-size raster images.
 | `overlap` | 0.1     | Overlap between adjacent tiles (0–0.5) |
 | `confidence_threshold` | 0.5     | Minimum confidence to keep a detection |
 | `nms_iou_threshold` | 0.3     | IoU threshold for non-maximum suppression |
-| `batch_size` | 16      | Batch size for GPU inference |
+| `batch_size` | 8       | Batch size for GPU inference |
 
 Predictions are automatically converted from tile-relative pixel coordinates to full-image geo-coordinates, merged across overlapping tiles, and filtered with per-class NMS.
 
@@ -171,6 +171,8 @@ Choose one or more output formats:
 | `rtdetr-x` | Default | 640 |
 | `rtdetr-resnet50` | ResNet-50 | 640 |
 | `rtdetr-resnet101` | ResNet-101 | 640 |
+
+### Faster-R-CNN
 
 ## Dependencies
 
