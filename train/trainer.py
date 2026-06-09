@@ -330,9 +330,9 @@ def _evaluate_coco(model, val_ds, coco_gt, device,
 
     map50 = map5095 = 0.0
     if detections:
-        coco_dt = coco_gt.loadRes(detections)
-        evaluator = COCOeval(coco_gt, coco_dt, iouType="bbox")
-        with contextlib.redirect_stdout(io.StringIO()):   # silence COCOeval's table
+        with contextlib.redirect_stdout(io.StringIO()):   # silence all pycocotools prints
+            coco_dt = coco_gt.loadRes(detections)         # ("Loading...", "creating index...")
+            evaluator = COCOeval(coco_gt, coco_dt, iouType="bbox")
             evaluator.evaluate()
             evaluator.accumulate()
             evaluator.summarize()
@@ -356,6 +356,18 @@ def _train_progress(epoch: int, epochs: int, done: int, total: int, avg_loss: fl
           f"loss={avg_loss:.4f}", end="", flush=True)
     if done == total:
         print()
+
+
+def _positive_first_indices(ds) -> list:
+    """
+    Order a CocoDetection's indices so chips that contain labels come first.
+    Lets the diagnostic mosaics show real boxes instead of (alphabetically earlier)
+    negatives. Uses the annotation index only — no images are loaded.
+    """
+    pos, neg = [], []
+    for i, img in enumerate(ds.images):
+        (pos if ds.anns_by_image.get(img["id"]) else neg).append(i)
+    return pos + neg
 
 
 def train_frcnn(prepared_dir: Path,
@@ -420,8 +432,10 @@ def train_frcnn(prepared_dir: Path,
     best_dst = proj_cfg.weights_dir / "best.pt"
 
     # Pre-training diagnostic: inputs + ground-truth boxes (Ultralytics train_batch0).
+    # Show positive (labelled) chips first so the mosaic isn't all negatives.
     save_sample_batch(train_ds, proj_cfg.logs_dir / "train_batch0.png",
-                      n=train_cfg.n_log_samples, class_names=class_names)
+                      n=train_cfg.n_log_samples, class_names=class_names,
+                      indices=_positive_first_indices(train_ds))
 
     def _save_bundle():
         torch.save({
@@ -438,9 +452,20 @@ def train_frcnn(prepared_dir: Path,
     epochs_no_improve = 0
 
     total_batches = len(train_loader)
+
+    # --- Stability aids for Faster R-CNN (random detection head on a pretrained
+    # backbone is prone to exploding gradients early on) ---
+    # Linear LR warmup over the first epoch ramps the LR up from near-zero so the
+    # first noisy gradients don't blow up the weights.
+    warmup_iters = min(1000, max(1, total_batches - 1))
+    warmup = torch.optim.lr_scheduler.LinearLR(
+        optimizer, start_factor=1e-3, total_iters=warmup_iters)
+    GRAD_CLIP_NORM = 1.0                          # gradient-norm clipping ceiling
+    global_step = 0
+
     for epoch in range(train_cfg.epochs):
         model.train()
-        running, nb = 0.0, 0
+        running, nb, skipped = 0.0, 0, 0
         for images, targets in train_loader:
             images = [img.to(device) for img in images]
             targets = [{k: v.to(device) for k, v in t.items()} for t in targets]
@@ -448,14 +473,31 @@ def train_frcnn(prepared_dir: Path,
             loss_dict = model(images, targets)
             loss = sum(loss_dict.values())
 
+            # NaN/Inf guard: skip the step instead of poisoning every weight.
+            if not torch.isfinite(loss):
+                optimizer.zero_grad(set_to_none=True)
+                skipped += 1
+                if epoch == 0 and global_step < warmup_iters:
+                    warmup.step()
+                global_step += 1
+                continue
+
             optimizer.zero_grad()
             loss.backward()
+            torch.nn.utils.clip_grad_norm_(model.parameters(), GRAD_CLIP_NORM)
             optimizer.step()
+
+            if epoch == 0 and global_step < warmup_iters:
+                warmup.step()
+            global_step += 1
 
             running += float(loss.item())
             nb += 1
             _train_progress(epoch + 1, train_cfg.epochs, nb, total_batches,
                             running / nb)
+
+        if skipped:
+            print(f"  [warn] epoch {epoch + 1}: skipped {skipped} non-finite-loss batch(es)")
 
         train_loss = running / max(nb, 1)
         val_loss = _val_loss(model, val_loader, device)
@@ -497,8 +539,8 @@ def train_frcnn(prepared_dir: Path,
         if val_ds is not None:
             save_sample_batch(val_ds, proj_cfg.logs_dir / "val_pred.png",
                               n=train_cfg.n_log_samples, model=model, device=device,
-                              class_names=class_names,
-                              score_threshold=train_cfg.iou_threshold)
+                              class_names=class_names, score_threshold=0.5,
+                              indices=_positive_first_indices(val_ds))
             plot_confusion_matrix(val_ds, model, class_names,
                                   proj_cfg.logs_dir / "confusion_matrix.png",
                                   device=device, iou_threshold=train_cfg.iou_threshold)

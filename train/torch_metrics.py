@@ -102,18 +102,22 @@ def draw_boxes_on_chips(img_hwc: np.ndarray, boxes_xyxy, labels, class_names,
 
 @torch.no_grad()
 def save_sample_batch(dataset, out_path, n=8, model=None, device=None,
-                      class_names=None, score_threshold=0.5) -> Path:
+                      class_names=None, score_threshold=0.5, indices=None) -> Path:
     """
-    Take the first `n` items from a dataset, draw boxes, tile into a grid mosaic, save PNG.
+    Take `n` items from a dataset, draw boxes, tile into a grid mosaic, save PNG.
 
     - Ground-truth boxes are always drawn in green.
     - If `model` is given, its predictions (score >= score_threshold) are drawn in red
       with confidences (the analogue of Ultralytics' val_batch*_pred.jpg). GT-only
       (model=None) is the analogue of train_batch0.jpg.
+    - `indices`: optional explicit item order (e.g. positives-first) so the mosaic isn't
+      dominated by whichever class happens to sort first on disk. Defaults to 0..n-1.
     Returns out_path.
     """
     out_path = Path(out_path)
-    n = min(n, len(dataset))
+    if indices is None:
+        indices = list(range(len(dataset)))
+    chosen = list(indices)[:n]
     if model is not None:
         model.eval()
         if device is not None:
@@ -121,7 +125,7 @@ def save_sample_batch(dataset, out_path, n=8, model=None, device=None,
 
     panels = []
     captions = []
-    for i in range(n):
+    for i in chosen:
         image, target = dataset[i]
         gt = draw_boxes_on_chips(image, target["boxes"], target["labels"],
                                  class_names, color=(56, 255, 56))   # GT = green
