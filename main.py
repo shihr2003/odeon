@@ -33,6 +33,7 @@ from data.prepare import create_prepared_dirs, split_dataset, format_yolo, write
 from data.coco import yolo_to_coco
 from data.balance import balance_chips_pipeline
 from data.augment import augment_training_data
+from sanity_check import visualize_sample_chips
 from train.trainer import train, variant_of
 from inference.predict import predict_tiles
 from inference.postprocess import filter_by_confidence, merge_chip_predictions, apply_nms
@@ -530,6 +531,22 @@ def run_full_pipeline():
     print_success(
         f"Split: train={counts.get('train', 0)}, "
         f"val={counts.get('val', 0)}, test={counts.get('test', 0)}"
+    )
+
+    # ── 5.5  Sanity Check (NEW) ──────────────────────────────────────────────
+    print_header(5.5, T, "Sanity Check: Label Visualization")
+    print_step("Generating sample visualizations for manual verification...")
+    
+    sanity_output, num_sampled = visualize_sample_chips(
+        chips_dir=proj_cfg.prepared_dir,
+        sample_size=10,
+        output_dir=proj_cfg.project_dir / "sanity_check"
+    )
+    
+    print_success(
+        f"✅ Sanity check complete! {num_sampled} sample chips visualized.\n"
+        f"📁 Check: {sanity_output}\n"
+        f"💡 Review the labeled images to verify chip generation is correct."
     )
 
     # ── 6  Class Balancing ───────────────────────────────────────────────────

@@ -1,2 +1,3 @@
-/train/yolo11n.pt
-/train/yolo11m.pt
+__pycache__/
+*.pyc
+odeon-env/
