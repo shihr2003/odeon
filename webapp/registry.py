@@ -9,9 +9,9 @@ touches the datasets themselves — removing a project only unregisters it.
 Author: Casey H. Shi
 """
 
-import fcntl
 import json
 import os
+import time
 import uuid
 from contextlib import contextmanager
 from datetime import datetime
@@ -26,19 +26,38 @@ class RegistryError(Exception):
 
 
 @contextmanager
-def _locked():
+def _locked(timeout: float = 5.0):
     """
-    Exclusive advisory lock for read-modify-write cycles. The registry is
+    Cross-process advisory lock for read-modify-write cycles. The registry is
     edited by both the web server and job subprocesses (e.g. a prepare job
     registering its finished dataset), so mutations must not interleave.
+
+    Uses an atomic exclusive-create lockfile rather than fcntl/msvcrt so it
+    works the same on macOS, Linux and Windows. Best-effort: if the lock can't
+    be taken within `timeout` (e.g. a stale lockfile left by a crashed
+    process), it proceeds anyway rather than deadlocking.
     """
     REGISTRY_PATH.parent.mkdir(parents=True, exist_ok=True)
-    with open(LOCK_PATH, "w") as lock_file:
-        fcntl.flock(lock_file, fcntl.LOCK_EX)
+    deadline = time.monotonic() + timeout
+    acquired = False
+    while True:
         try:
-            yield
-        finally:
-            fcntl.flock(lock_file, fcntl.LOCK_UN)
+            fd = os.open(LOCK_PATH, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            os.close(fd)
+            acquired = True
+            break
+        except FileExistsError:
+            if time.monotonic() >= deadline:
+                break                       # assume stale lock; proceed
+            time.sleep(0.05)
+    try:
+        yield
+    finally:
+        if acquired:
+            try:
+                os.unlink(LOCK_PATH)
+            except OSError:
+                pass
 
 
 def _read() -> list[dict]:
