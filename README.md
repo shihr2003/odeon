@@ -213,7 +213,7 @@ The MAC stage answers "what does this feature contain?" for every detected featu
 | `ssd300_vgg16` | VGG-16 (default) | 512 |
 | `ssdlite320_mobilenet_v3_large` | MobileNetV3-L (lightweight) | 512 |
 
-### MA Classifier (second stage)
+### MA Classifier
 
 | Backbone | Notes |
 |----------|-------|
