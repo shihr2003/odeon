@@ -1,8 +1,8 @@
 # ODEON
 
-**Object Detection on Earth Observation for aNtiquity** — a pipeline for training and running object detection models on satellite and aerial imagery, designed specifically for archaeological feature detection.
+**Object Detection on Earth Observation for aNtiquity** — a pipeline for training and running computer-vision models on satellite and aerial imagery, designed specifically for archaeological feature detection.
 
-ODEON handles the full workflow: from raw GeoTIFFs and labeled GeoJSON files to trained models and predictions.
+ODEON handles the full workflow: from raw GeoTIFFs and labeled GeoJSON files to trained models and predictions. Since 0.3 it is a **two-stage** solution: object detection (OD) finds archaeological features, and an optional **multi-attribute (MA) classifier** labels each found feature with attributes (e.g. a mound containing architecture, erosion gullies, truncation, holloways).
 
 ## Quick Start
 
@@ -21,7 +21,16 @@ Run the program:
 python main.py
 ```
 
-You'll be prompted to choose between the **full pipeline** (data prep through inference) or **inference only** (run a trained model on new images). We'll add training-only pipeline in the future.
+You'll be prompted to choose one of six workflows:
+
+1. **Full Pipeline** — data prep → OD training → MA training (when attributes exist) → inference → export
+2. **Prepare Data** — chips → split → balance → augment → a reusable, model-agnostic prepared dataset
+3. **Train OD Model** — train any supported detector on an existing prepared dataset (no chip regeneration)
+4. **OD Inference** — run trained weights on new images, optionally exporting detection crops
+5. **Train MA Classifier** — train the multi-attribute classifier on an existing prepared dataset
+6. **MA Inference** — classify attributes on cropped feature chips (from OD's crop export or hand-prepared)
+
+A prepared dataset (workflow 2) always contains YOLO labels + `data.yaml`, COCO `annotations.json`, and a `manifest.json` — so every model type (and the MA stage) can train from the **same** set of (augmented) chips without regenerating them.
 
 ## What You Need
 
@@ -35,6 +44,8 @@ Before running ODEON, you will need three things:
   1 Mound
   2 Road
   ```
+
+Optionally, the labels GeoJSON may carry **attribute columns** for the MA stage — boolean-like per-feature properties (values `0/1`, `true/false`, `yes/no`; blank = unknown), e.g. `architecture`, `erosion_gully`, `truncation`, `holloway`. ODEON auto-detects such columns and asks you to confirm them. If your data has no attributes, you can annotate later via the MA annotation template (see below).
 
 ODEON will handle CRS reprojection automatically (matching your labels to the CRS of the rasters).
 
@@ -111,11 +122,11 @@ Generates augmented copies of **training** chips using bbox-safe transforms via 
 
 ### 8. Training
 
-Pick a model and configure training.
+Pick a model and configure training. Training always starts from a prepared dataset directory — either the one just created (full pipeline) or any earlier one (Train OD workflow).
 
 | Parameter | Default | What it does |
 |-----------|---------|--------------|
-| `model_type` | yolo    | `yolo` or `rtdetr` |
+| `model_type` | yolo    | `yolo`, `rtdetr`, `frcnn`, or `ssd` |
 | `epochs` | 300     | Training epochs |
 | `batch_size` | -1      | Batch size (-1 for auto based on GPU memory) |
 | `learning_rate` | 0.001   | Initial learning rate |
@@ -143,13 +154,28 @@ Runs sliding-window inference over full-size raster images.
 
 Predictions are automatically converted from tile-relative pixel coordinates to full-image geo-coordinates, merged across overlapping tiles, and filtered with per-class NMS.
 
+OD inference can also **export detection crops** — one context-padded PNG per detection plus a `crops_index.csv` with geo metadata. This is the input to the MA-inference workflow (and lets you inspect or filter the crops in between). In the full pipeline, when an MA model exists, detections are classified automatically and the exports gain `attr_*` columns.
+
 ### 10. Export and Visualization
 
 Choose one or more output formats:
 
-- **GeoJSON** — polygons with class labels, confidence scores, and geographic coordinates
-- **CSV** — tabular format with bounding box coordinates
+- **GeoJSON** — polygons with class labels, confidence scores, geographic coordinates, and (after MA classification) one `attr_<name>` probability column per attribute
+- **CSV** — tabular format with bounding box coordinates (incl. `attr_*` columns when present)
 - **PNG** — visualization overlay on the original raster image
+
+## Multi-Attribute (MA) Classification
+
+The MA stage answers "what does this feature contain?" for every detected feature — one shared multi-label classifier (default: ResNet-50, ImageNet pretrained) over per-feature crops with a configurable context margin (default 50% of the bbox size per side).
+
+**Where the attribute labels come from — two flexible paths:**
+
+1. **Attribute columns in your labels GeoJSON** (detected during data preparation, stored in the dataset manifest). Blank cells mean "unlabeled" and are masked out of the training loss, so partially annotated datasets still train.
+2. **The annotation template** — if your data has no attributes, the Train-MA workflow exports `ma_annotations.csv` (one row per labeled feature with full metadata: class, source image, geo coordinates, crop thumbnail path) plus a folder of crop thumbnails. Fill the attribute cells in Excel/QGIS (`1/0`, `yes/no`; blank = unknown), then re-run the workflow and import the CSV.
+
+**MA training** (workflow 5) crops labeled features from the prepared chips — optionally including the offline-augmented copies, whose boxes stay linked to their source features — and logs per-epoch loss, macro-F1, precision and recall, with early stopping on validation macro-F1. Weights are saved as `ma_best.pt`.
+
+**MA inference** (workflow 6) reads any folder of cropped chips, writes `ma_predictions.csv` (per-attribute probability + 0/1 decision), and — when the folder came from OD's crop export — a geo-referenced `ma_predictions.geojson` with the detections and their attributes.
 
 ## Supported Models
 
@@ -172,7 +198,29 @@ Choose one or more output formats:
 | `rtdetr-resnet50` | ResNet-50 | 640 |
 | `rtdetr-resnet101` | ResNet-101 | 640 |
 
-### Faster-R-CNN
+### Faster R-CNN
+
+| Variant | Backbone | Default image size |
+|---------|----------|--------------------|
+| `fasterrcnn_resnet50_fpn` | ResNet-50 FPN (default) | 512 |
+| `fasterrcnn_resnet50_fpn_v2` | ResNet-50 FPN v2 | 512 |
+| `fasterrcnn_mobilenet_v3_large_fpn` | MobileNetV3-L FPN | 512 |
+| `fasterrcnn_mobilenet_v3_large_320_fpn` | MobileNetV3-L FPN (320) | 512 |
+
+### SSD
+
+| Variant | Backbone | Default image size |
+|---------|----------|--------------------|
+| `ssd300_vgg16` | VGG-16 (default) | 512 |
+| `ssdlite320_mobilenet_v3_large` | MobileNetV3-L (lightweight) | 512 |
+
+### MA Classifier (second stage)
+
+| Backbone | Notes |
+|----------|-------|
+| `resnet50` | Default — strong general-purpose choice |
+| `resnet18` | Lightweight, fast on CPU |
+| `convnext_tiny` | Modern ConvNet alternative |
 
 ## Dependencies
 

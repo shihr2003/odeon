@@ -27,14 +27,17 @@ def clip_labels_to_chip(label_gdf: gpd.GeoDataFrame,
 
 def labels_to_yolo_bbox(label_gdf: gpd.GeoDataFrame,
                         chip_transform: Affine,
-                        chip_size) -> list[tuple[int, float, float, float, float]]:
+                        chip_size) -> tuple[list[tuple[int, float, float, float, float]], list[int]]:
     """
     Converts polygons (clipped, hopefully) to normalized (class_id, x_c, y_c, w, h) bboxes in pixel-fraction coords.
     This is the YOLO format.
+    Also returns the source-feature row index for each bbox (aligned lists), so
+    boxes stay linked to their GeoJSON feature (and its attributes) downstream.
     """
     label_bboxes = []
+    feature_ids = []
 
-    for _, row in label_gdf.iterrows():
+    for fid, row in label_gdf.iterrows():
         geom = row["geometry"]
         if geom is None or geom.is_empty:
             continue
@@ -56,8 +59,9 @@ def labels_to_yolo_bbox(label_gdf: gpd.GeoDataFrame,
         width = (col_max - col_min) / chip_size
         height = (row_max - row_min) / chip_size
         label_bboxes.append((int(row["class"]), x_center, y_center, width, height))
+        feature_ids.append(int(fid))
 
-    return label_bboxes
+    return label_bboxes, feature_ids
 
 # Core function
 def extract_positive_chips(
@@ -81,6 +85,9 @@ def extract_positive_chips(
     pos_output_dir.mkdir(parents=True, exist_ok=True)
     pos_chips: list[PosChip] = []
     rng = np.random.default_rng(chip_cfg.random_seed)
+
+    # Positional row index == feature_id everywhere downstream (manifest, MA stage)
+    labels_gdf = labels_gdf.reset_index(drop=True)
 
     for idx, row in enumerate(labels_gdf.itertuples(index=False), start=1):
         geometry = row.geometry
@@ -118,8 +125,10 @@ def extract_positive_chips(
 
         # Converting labels to different input kinds (only yolo is developed)
         label_bboxes = []
+        label_feature_ids = []
         if model_type.lower() == "yolo":
-            label_bboxes = labels_to_yolo_bbox(clipped_labels, chip_transform, chip_cfg.chip_size)
+            label_bboxes, label_feature_ids = labels_to_yolo_bbox(
+                clipped_labels, chip_transform, chip_cfg.chip_size)
             if not label_bboxes:
                 continue
 
@@ -134,9 +143,11 @@ def extract_positive_chips(
                 center_geo=((minx + maxx) / 2.0, (miny + maxy) / 2.0),
                 chip_size=chip_cfg.chip_size,
                 crs_epsg=best_image.crs_epsg,
+                bounds=chip_bounds,
                 source_image=best_image.path,
                 label_polygons=list(clipped_labels.geometry),
                 label_bboxes=label_bboxes,
+                label_feature_ids=label_feature_ids,
                 class_ids=sorted({int(class_id) for class_id in clipped_labels["class"].tolist()}),
             )
         )

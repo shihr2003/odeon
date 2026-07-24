@@ -1,9 +1,11 @@
 """
 ODEON — an Object Detection on Earth Observation for aNtiquity pipeline
-Main entry points (2 - full pipeline and inference only) and pipeline orchestration.
+Entry point and workflow orchestration. Six workflows share the same stage
+functions: full pipeline, data preparation, OD training, OD inference,
+MA (multi-attribute) training, and MA inference.
 Author: Casey Shi
 
-TO DO: add auto focal loss gamma value function; add training-only pipeline.
+TO DO: add auto focal loss gamma value function.
 """
 
 import sys
@@ -16,6 +18,7 @@ from collections import Counter
 from config import (
     ProjConfig, ChipConfig, NegSamplingConfig, SplitConfig,
     BalanceConfig, AugmentationConfig, TrainConfig, InferenceConfig,
+    MATrainConfig, MAInferenceConfig,
 )
 from cli.prompt import (
     console, print_header, print_section, print_success, print_error,
@@ -25,7 +28,9 @@ from cli.prompt import (
     display_summary, confirm_and_proceed,
 )
 from data_io.raster import read_all_images
-from data_io.vector import read_geojson, parse_classes_file, reproject_to_crs
+from data_io.vector import (
+    read_geojson, parse_classes_file, reproject_to_crs, detect_attribute_columns,
+)
 from data_io.export import pred_to_geodf, export_geojson, export_csv, visualization
 from tiling.positive import extract_positive_chips
 from tiling.negative import extract_neg_centers
@@ -33,14 +38,20 @@ from data.prepare import create_prepared_dirs, split_dataset, format_yolo, write
 from data.coco import yolo_to_coco
 from data.balance import balance_chips_pipeline
 from data.augment import augment_training_data
+from data.manifest import (
+    build_manifest, build_feature_table, write_manifest, load_manifest,
+)
+from data.attributes import export_annotation_template, import_annotation_csv
 from train.trainer import train, variant_of
-from inference.predict import predict_tiles
+from train.ma_trainer import train_ma_classifier, MA_WEIGHTS_NAME
+from inference.predict import predict_tiles, export_detection_crops, crop_name
+from inference.ma_predict import classify_crops, merge_attributes_to_geojson
 from inference.postprocess import filter_by_confidence, merge_chip_predictions, apply_nms
 from utils.device import get_device
 
 # Define version specifics
-model_types = ["yolo", "rtdetr", "frcnn", "SSD (under development)"]
-ODEON_VERSION = "0.2.00"
+model_types = ["yolo", "rtdetr", "frcnn", "ssd"]
+ODEON_VERSION = "0.3.00"
 author_name = "SPARCL@Dartmouth"
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -79,6 +90,17 @@ def _run_stage(stage_name: str, func, *args, **kwargs):
                 sys.exit(1)
 
 
+def _make_stepper(total: int):
+    """Returns a step(title) function that prints sequential stage headers."""
+    counter = {"n": 0}
+
+    def step(title: str) -> None:
+        counter["n"] += 1
+        print_header(counter["n"], total, title)
+
+    return step
+
+
 def _build_proj_config(name: str, output_dir: Path) -> ProjConfig:
     """Construct ProjConfig — derives all sub-paths from output_dir/name."""
     project_dir = output_dir / name
@@ -111,35 +133,7 @@ def _create_project_dirs(proj_cfg: ProjConfig, full: bool = True) -> None:
     print_success(f"{dirs_created} directories ready.")
 
 
-def _format_for_model(model_type: str, chips, prep_dir: Path, classes) -> Path:
-    """
-    Format the prepared dataset for a specific model type.
-    Returns the path to the model-specific config file (e.g. data.yaml for YOLO).
-    Extensible: add elif branches for future model types.
-    """
-    if model_type in ("yolo", "rtdetr"):
-        format_yolo(chips, prep_dir)
-        return write_data_yaml(
-            prepared_out_dir=prep_dir,
-            classes=classes,
-            train_path=prep_dir / "train" / "images",
-            val_path=prep_dir / "val" / "images",
-            test_path=prep_dir / "test" / "images",
-        )
-    elif model_type == "frcnn":
-        # Faster R-CNN reuses the YOLO on-disk layout (so augmentation still works);
-        # the COCO annotations.json files are written afterwards (post-augmentation)
-        # by yolo_to_coco(). The prepared dir itself is the "config path".
-        format_yolo(chips, prep_dir)
-        return prep_dir
-    else:
-        raise ValueError(
-            f"Unsupported model type for formatting: '{model_type}'. "
-            f"Currently supported: 'yolo', 'rtdetr', 'frcnn'"
-        )
-
-
-# ── Shared pipeline stages (used by both full and inference-only) ────────────
+# ── Shared pipeline stages (used by multiple workflows) ──────────────────────
 
 def _run_inference_loop(inf_images, weights_path, inf_cfg, device,
                         model_type: str = "yolo"):
@@ -181,21 +175,33 @@ def _run_export(results, export_cfg: dict, pred_dir: Path) -> None:
             print_step(f"Visualization → {out}")
 
 
+def _export_crops_for_results(results, crops_dir: Path, crop_margin: float) -> int:
+    """Export detection crops (+ crops_index.csv) for every image's detections."""
+    total = 0
+    for img_meta, preds in results:
+        if preds:
+            total += export_detection_crops(preds, img_meta, crops_dir, crop_margin)
+    return total
+
+
 # ═════════════════════════════════════════════════════════════════════════════
-#  Stage-specific prompting (called inline from run_* functions)
+#  Stage-specific prompting (called inline from workflow functions)
 # ═════════════════════════════════════════════════════════════════════════════
 
 def _ask_pipeline_mode() -> str:
-    """Returns 'full' or 'inference'."""
-    idx = prompt_choice(
-        "Pipeline mode",
-        ["Full Pipeline  (preparation + training + inference)",
-         "Inference Only  (use existing weights)"],
-        default=0,
-    )
-    mode = "full" if idx == 0 else "inference"
-    print_info(f"Selected: [magenta]{'Full Pipeline' if mode == 'full' else 'Inference Only'}[/magenta]")
-    return mode
+    """Returns one of: full, prepare, train_od, infer_od, train_ma, infer_ma."""
+    options = [
+        "Full Pipeline        (prepare + training + inference, OD & MA)",
+        "Prepare Data         (chips → split → balance → augment → dataset)",
+        "Train OD Model       (object detection, from a prepared dataset)",
+        "OD Inference         (use existing weights on new images)",
+        "Train MA Classifier  (multi-attribute, from a prepared dataset)",
+        "MA Inference         (classify cropped feature chips)",
+    ]
+    modes = ["full", "prepare", "train_od", "infer_od", "train_ma", "infer_ma"]
+    idx = prompt_choice("Workflow", options, default=0)
+    print_info(f"Selected: [magenta]{options[idx].split('(')[0].strip()}[/magenta]")
+    return modes[idx]
 
 
 def _ask_project_config() -> tuple[str, Path]:
@@ -204,6 +210,14 @@ def _ask_project_config() -> tuple[str, Path]:
     out_dir = prompt_path("Output directory", default="./output",
                           must_exist=False, is_dir=False)
     return name, out_dir
+
+
+def _ask_master_seed() -> int:
+    print_info(f"Please suggest a random seed to ensure consistency across runs.")
+    master_seed = prompt_int("Master random seed (used for all random operations)",
+                             default=42, min_val=0)
+    print_info(f"Seed [yellow]{master_seed}[/yellow] will be used across all stages.")
+    return master_seed
 
 
 def _ask_data_import() -> tuple[Path, Path, Path]:
@@ -215,6 +229,27 @@ def _ask_data_import() -> tuple[Path, Path, Path]:
     classes_path = prompt_path("Classes definition file (.txt, format: class_id class_name)",
                                must_exist=True, extensions=[".txt"])
     return images_dir, labels_path, classes_path
+
+
+def _ask_attribute_columns(labels_gdf) -> list[str]:
+    """Detect boolean-like attribute columns and let the user confirm them."""
+    candidates = detect_attribute_columns(labels_gdf)
+    if not candidates:
+        print_info("No attribute-like columns found in the labels GeoJSON.")
+        print_info("You can still annotate attributes later via the 'Train MA "
+                   "Classifier' workflow (annotation template export/import).")
+        return []
+
+    print_info("Attribute-like columns detected (values 0/1, yes/no, blanks):")
+    selected = prompt_multi_choice(
+        "Select attribute columns for multi-attribute (MA) classification",
+        candidates, defaults=list(range(len(candidates))))
+    chosen = [candidates[i] for i in selected]
+    if chosen:
+        print_success(f"Attributes: {', '.join(chosen)}")
+    else:
+        print_info("No attributes selected — MA stage can be set up later.")
+    return chosen
 
 
 def _ask_chip_config() -> tuple[ChipConfig, NegSamplingConfig]:
@@ -380,6 +415,18 @@ def _ask_train_config() -> TrainConfig:
         train_kwargs["frcnn_img_size"] = prompt_int("Faster R-CNN image size", default=512,
                                                     min_val=64, max_val=2048)
 
+    elif model_type == "ssd":
+        from models.ssd import get_available_variants as get_ssd_variants
+        print_section("SSD Settings")
+        variants = get_ssd_variants()
+        default_vi = (variants.index("ssd300_vgg16")
+                      if "ssd300_vgg16" in variants else 0)
+        vi = prompt_choice("SSD variant", variants, default=default_vi)
+        train_kwargs["ssd_variant"] = variants[vi]
+        train_kwargs["pretrained"] = prompt_yes_no("Use pretrained (COCO) weights?", default=True)
+        train_kwargs["ssd_img_size"] = prompt_int("SSD image size", default=512,
+                                                  min_val=64, max_val=2048)
+
     print_section("Hyperparameters")
     train_kwargs["epochs"] = prompt_int("Epochs", default=300, min_val=1)
     train_kwargs["batch_size"] = prompt_int("Batch size", default=-1, min_val=-1)
@@ -398,6 +445,43 @@ def _ask_train_config() -> TrainConfig:
     train_kwargs["random_seed"] = 42                # This default value can be overwritten by the master seed
 
     return TrainConfig(**train_kwargs)
+
+
+def _ask_ma_train_config() -> MATrainConfig:
+    from models.ma_classifier import get_available_backbones
+    print_section("MA Classifier Settings")
+    backbones = get_available_backbones()
+    bi = prompt_choice("Backbone", backbones, default=0)
+    pretrained = prompt_yes_no("Use pretrained (ImageNet) weights?", default=True)
+    img_size = prompt_int("Crop image size", default=224, min_val=64, max_val=1024)
+    crop_margin = prompt_float("Context margin around each feature (fraction of bbox size per side)",
+                               default=0.5, min_val=0.0, max_val=3.0)
+    use_aug = prompt_yes_no("Also train on augmented chips?", default=True)
+
+    print_section("Hyperparameters")
+    epochs = prompt_int("Epochs", default=100, min_val=1)
+    batch_size = prompt_int("Batch size", default=32, min_val=1)
+    learning_rate = prompt_float("Learning rate", default=0.0001, min_val=0.0)
+    optimizers = ["AdamW", "SGD", "Adam"]
+    opt_idx = prompt_choice("Optimizer", optimizers, default=0)
+    patience = prompt_int("Early stopping patience", default=10, min_val=1)
+    weight_decay = prompt_float("Weight decay", default=0.0, min_val=0.0)
+    num_workers = prompt_int("Dataloader workers", default=4, min_val=0)
+
+    return MATrainConfig(
+        backbone=backbones[bi],
+        img_size=img_size,
+        crop_margin=crop_margin,
+        use_augmented_chips=use_aug,
+        epochs=epochs,
+        batch_size=batch_size,
+        learning_rate=learning_rate,
+        weight_decay=weight_decay,
+        optimizer=optimizers[opt_idx],
+        patience=patience,
+        num_workers=num_workers,
+        pretrained=pretrained,
+    )
 
 
 def _ask_inference_config(weights_default: Path = None) -> tuple[InferenceConfig, Path, Path]:
@@ -442,30 +526,19 @@ def _ask_export_config() -> dict:
 
 
 # ═════════════════════════════════════════════════════════════════════════════
-#  Full Pipeline  (10 stages)
+#  Reusable workflow stages
 # ═════════════════════════════════════════════════════════════════════════════
 
-def run_full_pipeline():
-    T = 10
-
-    # ── 1  Project Configuration ─────────────────────────────────────────────
-    print_header(1, T, "Project Configuration")
-    name, output_dir = _ask_project_config()
-    proj_cfg = _build_proj_config(name, output_dir)
-    print_success(f"Project: [magenta]{proj_cfg.project_dir}[/magenta]")
-
-    # ── 2  Directory Creation ────────────────────────────────────────────────
-    print_header(2, T, "Directory Setup")
-    _create_project_dirs(proj_cfg, full=True)
-
-    # Master seed — propagated to all random operations for reproducibility
-    print_info(f"Please suggest a random seed to ensure consistency across runs.")
-    master_seed = prompt_int("Master random seed (used for all random operations)",
-                             default=42, min_val=0)
-    print_info(f"Seed [yellow]{master_seed}[/yellow] will be used across all stages.")
-
-    # ── 3  Data Import ───────────────────────────────────────────────────────
-    print_header(3, T, "Data Import")
+def run_prepare(proj_cfg: ProjConfig, master_seed: int, step):
+    """
+    Data preparation: import → chips → split → balance → augment & format.
+    Writes a model-agnostic prepared dataset (YOLO labels + data.yaml, COCO
+    annotations, dataset manifest) so any OD model and the MA stage can train
+    from it later without regenerating chips.
+    Returns (prepared_dir, manifest, classes).
+    """
+    # ── Data Import ──────────────────────────────────────────────────────────
+    step("Data Import")
     images_dir, labels_path, classes_path = _ask_data_import()
 
     def _load_data():
@@ -476,12 +549,16 @@ def run_full_pipeline():
         return imgs, lbls, cls
 
     images_src, labels_gdf, classes = _run_stage("Data Import", _load_data)
+    labels_gdf = labels_gdf.reset_index(drop=True)      # row index == feature_id
     print_success(f"Loaded {len(images_src)} images, {len(labels_gdf)} labels, {len(classes)} classes")
     for c in classes:
         print_step(f"Class {c.class_id}: {c.class_name}")
 
-    # ── 4  Chip Generation ───────────────────────────────────────────────────
-    print_header(4, T, "Chip Generation")
+    # Attribute columns for the MA stage (may be empty)
+    attribute_columns = _ask_attribute_columns(labels_gdf)
+
+    # ── Chip Generation ──────────────────────────────────────────────────────
+    step("Chip Generation")
     chip_cfg, neg_cfg = _ask_chip_config()
     chip_cfg.random_seed = master_seed
 
@@ -520,8 +597,8 @@ def run_full_pipeline():
     all_chips = _run_stage("Chip Generation", _generate_chips)
     print_success(f"Total chips: {len(all_chips)} ({_fmt_time(time.time() - t0)})")
 
-    # ── 5  Data Split ────────────────────────────────────────────────────────
-    print_header(5, T, "Data Split")
+    # ── Data Split ───────────────────────────────────────────────────────────
+    step("Data Split")
     split_cfg = _ask_split_config()
     split_cfg.random_seed = master_seed
 
@@ -532,8 +609,8 @@ def run_full_pipeline():
         f"val={counts.get('val', 0)}, test={counts.get('test', 0)}"
     )
 
-    # ── 6  Class Balancing ───────────────────────────────────────────────────
-    print_header(6, T, "Class Balancing")
+    # ── Class Balancing ──────────────────────────────────────────────────────
+    step("Class Balancing")
     bal_cfg = _ask_balance_config()
 
     balanced_chips = _run_stage("Class Balancing", balance_chips_pipeline,
@@ -544,48 +621,89 @@ def run_full_pipeline():
         f"val={bal_counts.get('val', 0)}, test={bal_counts.get('test', 0)}"
     )
 
-    # ── 7  Augmentation & Data Formatting ────────────────────────────────────
-    print_header(7, T, "Augmentation & Data Formatting")
+    # ── Augmentation & Data Formatting ───────────────────────────────────────
+    step("Augmentation & Data Formatting")
     aug_cfg = _ask_augment_config()
     aug_cfg.random_seed = master_seed
 
-    # We need model_type for formatting; ask now so stage 8 prompt is lighter.
-    model_idx = prompt_choice("Target model format", model_types, default=0)
-    model_type = model_types[model_idx]
-
     def _prepare_and_augment():
-        print_step(f"Formatting data for {model_type}...")
+        print_step("Formatting prepared dataset (YOLO + COCO, model-agnostic)...")
         prep_dir = create_prepared_dirs(proj_cfg.prepared_dir)
-        config_path = _format_for_model(model_type, balanced_chips, prep_dir, classes)
+        format_yolo(balanced_chips, prep_dir)
+        write_data_yaml(
+            prepared_out_dir=prep_dir,
+            classes=classes,
+            train_path=prep_dir / "train" / "images",
+            val_path=prep_dir / "val" / "images",
+            test_path=prep_dir / "test" / "images",
+        )
 
         for split in ("train", "val", "test"):
             n_img = len(list((prep_dir / split / "images").glob("*.png")))
             n_lbl = len(list((prep_dir / split / "labels").glob("*.txt")))
             print_step(f"{split}: {n_img} images, {n_lbl} labels")
 
+        # Manifest before augmentation so augmented copies can link back to
+        # their source features (attributes ride along for the MA stage).
+        manifest = build_manifest(
+            chips=balanced_chips,
+            classes=classes,
+            attribute_names=attribute_columns,
+            features=build_feature_table(labels_gdf, attribute_columns),
+            configs={
+                "chip": chip_cfg, "negative_sampling": neg_cfg,
+                "split": split_cfg, "balance": bal_cfg, "augmentation": aug_cfg,
+            },
+            master_seed=master_seed,
+            version=ODEON_VERSION,
+        )
+
         print_step("Augmenting training data...")
-        aug_count = augment_training_data(prep_dir, aug_cfg)
+        aug_count = augment_training_data(prep_dir, aug_cfg, manifest)
         n_train = len(list((prep_dir / "train" / "images").glob("*.png")))
         print_info(f"Created {aug_count} augmented chips ({n_train} total train images)")
 
-        # Faster R-CNN: convert the (now augmented) YOLO dataset to COCO annotations.
-        if model_type == "frcnn":
-            print_step("Converting labels to COCO format...")
-            yolo_to_coco(prep_dir, classes)
+        print_step("Converting labels to COCO format...")
+        yolo_to_coco(prep_dir, classes)
 
-        return config_path
+        manifest_path = write_manifest(manifest, prep_dir)
+        print_step(f"Dataset manifest → {manifest_path}")
+        return prep_dir, manifest
 
-    data_yaml = _run_stage("Augmentation & Formatting", _prepare_and_augment)
-    print_success(f"Model config: {data_yaml}")
+    prep_dir, manifest = _run_stage("Augmentation & Formatting", _prepare_and_augment)
+    print_success(f"Prepared dataset ready: {prep_dir}")
+    print_info("This dataset can be reused by the training workflows without "
+               "regenerating chips.")
+    return prep_dir, manifest, classes
 
-    # ── 8  Training ──────────────────────────────────────────────────────────
-    print_header(8, T, "Training")
+
+def _ask_prepared_dir(proj_cfg: ProjConfig) -> tuple[Path, dict]:
+    """Prompt for a prepared dataset directory and load its manifest."""
+    default = str(proj_cfg.prepared_dir) if proj_cfg.prepared_dir.exists() else ""
+    prepared_dir = prompt_path("Prepared dataset directory", default=default,
+                               must_exist=True, is_dir=True)
+    manifest = _run_stage("Load dataset manifest", load_manifest, prepared_dir)
+
+    counts = Counter(c["split"] for c in manifest["chips"])
+    n_aug = sum(1 for c in manifest["chips"] if c["augmented_from"])
+    print_success(
+        f"Dataset: train={counts.get('train', 0)} (incl. {n_aug} augmented), "
+        f"val={counts.get('val', 0)}, test={counts.get('test', 0)} chips"
+    )
+    print_info(f"Classes: " + ", ".join(c["class_name"] for c in manifest["classes"]))
+    if manifest["attributes"]:
+        print_info(f"Attributes: {', '.join(manifest['attributes'])}")
+    return Path(prepared_dir), manifest
+
+
+def run_od_training(proj_cfg: ProjConfig, prepared_dir: Path, manifest: dict,
+                    step) -> tuple[Path, str]:
+    """OD training on an existing prepared dataset. Returns (weights, model_type)."""
+    step("OD Training")
+    master_seed = manifest.get("master_seed", 42)
+
     train_cfg = _ask_train_config()
     train_cfg.random_seed = master_seed
-    # Override model_type to match formatting choice
-    if train_cfg.model_type == model_type:
-        print_info("Override model_type to match formatting model choice (stage 7)")
-        train_cfg.model_type = model_type
 
     proceed = confirm_and_proceed("Training Configuration", {
         "Model": f"{train_cfg.model_type} / {variant_of(train_cfg)}",
@@ -600,21 +718,127 @@ def run_full_pipeline():
     if not proceed:
         train_cfg = _ask_train_config()
         train_cfg.random_seed = master_seed
-        train_cfg.model_type = model_type
+
+    device = get_device()
+    print_info(f"Device: [magenta]{device}[/magenta]")
+
+    # Ultralytics models train from data.yaml; torchvision models from the
+    # prepared dir itself (COCO annotations.json inside).
+    if train_cfg.model_type in ("yolo", "rtdetr"):
+        data_arg = prepared_dir / "data.yaml"
+    else:
+        data_arg = prepared_dir
+
+    t0 = time.time()
+    best_weights = _run_stage("Training", train, data_arg, train_cfg, proj_cfg, device)
+    print_success(f"Training complete in {_fmt_time(time.time() - t0)}")
+    print_success(f"Best weights: {best_weights}")
+    return best_weights, train_cfg.model_type
+
+
+def _train_ma_from_prepared(proj_cfg: ProjConfig, prepared_dir: Path,
+                            manifest: dict) -> Path:
+    """Prompt MA training config and train. Manifest must have attributes."""
+    ma_cfg = _ask_ma_train_config()
+    ma_cfg.random_seed = manifest.get("master_seed", 42)
+
+    proceed = confirm_and_proceed("MA Training Configuration", {
+        "Backbone": ma_cfg.backbone,
+        "Pretrained": str(ma_cfg.pretrained),
+        "Attributes": ", ".join(manifest["attributes"]),
+        "Crop margin": str(ma_cfg.crop_margin),
+        "Use augmented chips": str(ma_cfg.use_augmented_chips),
+        "Epochs": str(ma_cfg.epochs),
+        "Batch size": str(ma_cfg.batch_size),
+        "Learning rate": str(ma_cfg.learning_rate),
+        "Optimizer": ma_cfg.optimizer,
+    })
+    if not proceed:
+        ma_cfg = _ask_ma_train_config()
+        ma_cfg.random_seed = manifest.get("master_seed", 42)
 
     device = get_device()
     print_info(f"Device: [magenta]{device}[/magenta]")
 
     t0 = time.time()
-    best_weights = _run_stage("Training", train, data_yaml, train_cfg, proj_cfg, device)
-    print_success(f"Training complete in {_fmt_time(time.time() - t0)}")
-    print_success(f"Best weights: {best_weights}")
+    ma_weights = _run_stage("MA Training", train_ma_classifier,
+                            prepared_dir, ma_cfg, proj_cfg, device)
+    print_success(f"MA training complete in {_fmt_time(time.time() - t0)}")
+    print_success(f"MA weights: {ma_weights}")
+    return ma_weights
 
-    # ── 9  Prediction / Inference ────────────────────────────────────────────
-    print_header(9, T, "Prediction / Inference")
+
+def _classify_and_attach(results, ma_weights: Path, crops_dir: Path,
+                         device) -> None:
+    """
+    Full-pipeline MA hookup: export crops for all detections, classify them,
+    and attach {attribute: probability} to each PredictionResult in-place.
+    """
+    bundle_meta = torch.load(str(ma_weights), map_location="cpu")
+    crop_margin = bundle_meta.get("crop_margin", 0.5)
+    del bundle_meta
+
+    print_step(f"Exporting detection crops (margin {crop_margin}) → {crops_dir}")
+    n_crops = _export_crops_for_results(results, crops_dir, crop_margin)
+    if n_crops == 0:
+        print_warning("No detection crops to classify.")
+        return
+
+    print_step(f"Classifying {n_crops} crops with the MA model...")
+    ma_inf_cfg = MAInferenceConfig()
+    csv_path, probs, attr_names = classify_crops(crops_dir, ma_weights,
+                                                 ma_inf_cfg, device)
+    print_step(f"MA predictions → {csv_path}")
+
+    for img_meta, preds in results:
+        stem = img_meta.path.stem
+        for pred in preds:
+            pred.attributes = probs.get(crop_name(stem, pred.pred_id))
+    print_success(f"Attributes attached ({', '.join(attr_names)}).")
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+#  Workflows
+# ═════════════════════════════════════════════════════════════════════════════
+
+def run_full_pipeline():
+    step = _make_stepper(11)
+
+    # ── Project Configuration ────────────────────────────────────────────────
+    step("Project Configuration")
+    name, output_dir = _ask_project_config()
+    proj_cfg = _build_proj_config(name, output_dir)
+    print_success(f"Project: [magenta]{proj_cfg.project_dir}[/magenta]")
+
+    # ── Directory Creation ───────────────────────────────────────────────────
+    step("Directory Setup")
+    _create_project_dirs(proj_cfg, full=True)
+    master_seed = _ask_master_seed()
+
+    # ── Prepare (Data Import → Chips → Split → Balance → Augment/Format) ─────
+    prep_dir, manifest, classes = run_prepare(proj_cfg, master_seed, step)
+
+    # ── OD Training ──────────────────────────────────────────────────────────
+    best_weights, model_type = run_od_training(proj_cfg, prep_dir, manifest, step)
+
+    # ── MA Training ──────────────────────────────────────────────────────────
+    step("MA Training  (multi-attribute classifier)")
+    ma_weights = None
+    if manifest["attributes"]:
+        if prompt_yes_no("Train the multi-attribute (MA) classifier now?", default=True):
+            ma_weights = _train_ma_from_prepared(proj_cfg, prep_dir, manifest)
+    else:
+        print_info("This dataset has no attributes — skipping MA training.")
+        print_info("Annotate attributes later via the 'Train MA Classifier' "
+                   "workflow (template export/import).")
+
+    # ── Prediction / Inference ───────────────────────────────────────────────
+    step("Prediction / Inference")
     inf_cfg, weights_path, inf_images_dir = _ask_inference_config(
         weights_default=proj_cfg.weights_dir / "best.pt",
     )
+    device = get_device()
+    print_info(f"Device: [magenta]{device}[/magenta]")
 
     inf_images = _run_stage("Load inference images", read_all_images, inf_images_dir)
     print_info(f"Running inference on {len(inf_images)} image(s)")
@@ -625,8 +849,15 @@ def run_full_pipeline():
     total_dets = sum(len(preds) for _, preds in results)
     print_success(f"Inference complete: {total_dets} detections ({_fmt_time(time.time() - t0)})")
 
-    # ── 10  Export & Visualization ───────────────────────────────────────────
-    print_header(10, T, "Export & Visualization")
+    # MA classification of the detections (when an MA model exists)
+    ma_weights = ma_weights or (proj_cfg.weights_dir / MA_WEIGHTS_NAME)
+    if Path(ma_weights).exists() and total_dets > 0:
+        if prompt_yes_no("Classify attributes on these detections (MA stage)?", default=True):
+            _run_stage("MA Classification", _classify_and_attach,
+                       results, Path(ma_weights), proj_cfg.pred_dir / "crops", device)
+
+    # ── Export & Visualization ───────────────────────────────────────────────
+    step("Export & Visualization")
     export_cfg = _ask_export_config()
 
     _run_stage("Export", _run_export, results, export_cfg, proj_cfg.pred_dir)
@@ -634,15 +865,47 @@ def run_full_pipeline():
     print_completion_banner(proj_cfg.pred_dir)
 
 
-# ═════════════════════════════════════════════════════════════════════════════
-#  Inference-Only Pipeline  (4 stages)
-# ═════════════════════════════════════════════════════════════════════════════
+def run_prepare_pipeline():
+    step = _make_stepper(7)
 
-def run_inference_pipeline():
-    T = 4
+    step("Project Configuration")
+    name, output_dir = _ask_project_config()
+    proj_cfg = _build_proj_config(name, output_dir)
+    print_success(f"Project: [magenta]{proj_cfg.project_dir}[/magenta]")
 
-    # ── 1  Project Configuration ─────────────────────────────────────────────
-    print_header(1, T, "Project Configuration")
+    step("Directory Setup")
+    _create_project_dirs(proj_cfg, full=True)
+    master_seed = _ask_master_seed()
+
+    prep_dir, manifest, _ = run_prepare(proj_cfg, master_seed, step)
+
+    print_success("Data preparation complete.")
+    print_info(f"Point the training workflows at: [yellow]{prep_dir}[/yellow]")
+    print_completion_banner(prep_dir)
+
+
+def run_od_training_pipeline():
+    step = _make_stepper(3)
+
+    step("Project Configuration")
+    name, output_dir = _ask_project_config()
+    proj_cfg = _build_proj_config(name, output_dir)
+    print_success(f"Project: [magenta]{proj_cfg.project_dir}[/magenta]")
+    _create_project_dirs(proj_cfg, full=True)
+
+    step("Dataset Selection")
+    print_info("Select the prepared dataset to train on (created by 'Prepare Data').")
+    prepared_dir, manifest = _ask_prepared_dir(proj_cfg)
+
+    best_weights, _ = run_od_training(proj_cfg, prepared_dir, manifest, step)
+    print_completion_banner(best_weights.parent)
+
+
+def run_od_inference_pipeline():
+    step = _make_stepper(4)
+
+    # ── Project Configuration ────────────────────────────────────────────────
+    step("Project Configuration")
     name, output_dir = _ask_project_config()
     proj_cfg = _build_proj_config(name, output_dir)
     print_success(f"Project: [magenta]{proj_cfg.project_dir}[/magenta]")
@@ -650,9 +913,9 @@ def run_inference_pipeline():
     # Create only the predictions directory
     _create_project_dirs(proj_cfg, full=False)
 
-    # ── 2  Inference Setup ───────────────────────────────────────────────────
-    print_header(2, T, "Inference Setup")
-    print_info("Provide paths and model info for inference-only mode.")
+    # ── Inference Setup ──────────────────────────────────────────────────────
+    step("Inference Setup")
+    print_info("Provide paths and model info for OD inference.")
     model_idx = prompt_choice("Model type (must match your weights)", model_types, default=0)
     model_type = model_types[model_idx]
     weights_path = prompt_path("Weights file (.pt)", must_exist=True, extensions=[".pt"])
@@ -666,8 +929,8 @@ def run_inference_pipeline():
     device = get_device()
     print_info(f"Device: [magenta]{device}[/magenta]")
 
-    # ── 3  Prediction / Inference ────────────────────────────────────────────
-    print_header(3, T, "Prediction / Inference")
+    # ── Prediction / Inference ───────────────────────────────────────────────
+    step("Prediction / Inference")
     print_section("Inference Parameters")
     tile_size = prompt_int("Tile size (pixels)", default=512, min_val=64, max_val=2048)
     overlap = prompt_float("Tile overlap (0–0.5)", default=0.1, min_val=0.0, max_val=0.5)
@@ -706,13 +969,113 @@ def run_inference_pipeline():
     total_dets = sum(len(preds) for _, preds in results)
     print_success(f"Inference complete: {total_dets} detections ({_fmt_time(time.time() - t0)})")
 
-    # ── 4  Export & Visualization ────────────────────────────────────────────
-    print_header(4, T, "Export & Visualization")
+    # Optional detection-crop export: the bridge to MA inference
+    if total_dets > 0 and prompt_yes_no(
+            "Export detection crops (inputs for the MA-inference workflow)?", default=False):
+        crops_dir = prompt_path("Crops output directory",
+                                default=str(proj_cfg.pred_dir / "crops"),
+                                must_exist=False, is_dir=False)
+        crop_margin = prompt_float("Context margin (fraction of bbox size per side)",
+                                   default=0.5, min_val=0.0, max_val=3.0)
+        n = _run_stage("Crop Export", _export_crops_for_results,
+                       results, Path(crops_dir), crop_margin)
+        print_success(f"Exported {n} crops + crops_index.csv → {crops_dir}")
+        print_info("Run the 'MA Inference' workflow on this directory to "
+                   "classify attributes.")
+
+    # ── Export & Visualization ───────────────────────────────────────────────
+    step("Export & Visualization")
     export_cfg = _ask_export_config()
 
     _run_stage("Export", _run_export, results, export_cfg, proj_cfg.pred_dir)
     print_success("All exports complete.")
     print_completion_banner(proj_cfg.pred_dir)
+
+
+def run_ma_training_pipeline():
+    step = _make_stepper(3)
+
+    step("Project Configuration")
+    name, output_dir = _ask_project_config()
+    proj_cfg = _build_proj_config(name, output_dir)
+    print_success(f"Project: [magenta]{proj_cfg.project_dir}[/magenta]")
+    _create_project_dirs(proj_cfg, full=True)
+
+    step("Dataset & Attributes")
+    print_info("Select the prepared dataset holding the feature chips.")
+    prepared_dir, manifest = _ask_prepared_dir(proj_cfg)
+
+    # Optionally merge a filled annotation CSV (required when the dataset has
+    # no attributes; also useful to update/extend existing ones).
+    default_csv = prepared_dir / "ma_annotation" / "ma_annotations.csv"
+    if prompt_yes_no("Import a filled annotation CSV (ma_annotations.csv)?",
+                     default=not manifest["attributes"] and default_csv.exists()):
+        csv_path = prompt_path("Annotation CSV path", default=str(default_csv),
+                               must_exist=True, extensions=[".csv"])
+        def _import():
+            names, n_cells = import_annotation_csv(manifest, csv_path)
+            write_manifest(manifest, prepared_dir)
+            return names, n_cells
+        names, n_cells = _run_stage("Import annotations", _import)
+        print_success(f"Imported {n_cells} labeled cells for attributes: {', '.join(names)}")
+
+    if not manifest["attributes"]:
+        print_warning("This dataset has no attributes yet.")
+        if prompt_yes_no("Export an annotation template (CSV + crop thumbnails) to fill in?",
+                         default=True):
+            raw = prompt_str("Attribute names (comma-separated)",
+                             default="architecture,erosion_gully,truncation,holloway")
+            attr_names = [s.strip() for s in raw.split(",") if s.strip()]
+            csv_path, n_features = _run_stage(
+                "Export annotation template",
+                export_annotation_template, prepared_dir, manifest, attr_names)
+            print_success(f"Template for {n_features} features → {csv_path}")
+            print_info("Fill the attribute cells (1/0, yes/no; blank = unknown) "
+                       "in Excel/QGIS, then re-run this workflow and import the CSV.")
+        return
+
+    step("MA Training")
+    ma_weights = _train_ma_from_prepared(proj_cfg, prepared_dir, manifest)
+    print_completion_banner(ma_weights.parent)
+
+
+def run_ma_inference_pipeline():
+    step = _make_stepper(2)
+
+    # ── Inputs ───────────────────────────────────────────────────────────────
+    step("MA Inference Setup")
+    print_info("Classify attributes on cropped feature chips (from the OD "
+               "crop export, or any folder of feature crops).")
+    crops_dir = prompt_path("Crops directory (.png files)", must_exist=True, is_dir=True)
+    weights_path = prompt_path("MA weights file (ma_best.pt)", must_exist=True,
+                               extensions=[".pt"])
+    threshold = prompt_float("Decision threshold (0–1)", default=0.5,
+                             min_val=0.0, max_val=1.0)
+    batch_size = prompt_int("Batch size", default=32, min_val=1)
+    ma_inf_cfg = MAInferenceConfig(batch_size=batch_size, decision_threshold=threshold)
+
+    device = get_device()
+    print_info(f"Device: [magenta]{device}[/magenta]")
+
+    # ── Classification & Export ──────────────────────────────────────────────
+    step("Classification & Export")
+    t0 = time.time()
+    csv_path, results, attr_names = _run_stage(
+        "MA Classification", classify_crops, crops_dir, weights_path,
+        ma_inf_cfg, device)
+    print_success(f"Classified {len(results)} crops for attributes: "
+                  f"{', '.join(attr_names)} ({_fmt_time(time.time() - t0)})")
+    print_step(f"CSV → {csv_path}")
+
+    geojson_path = _run_stage("GeoJSON merge", merge_attributes_to_geojson,
+                              crops_dir, results)
+    if geojson_path:
+        print_step(f"GeoJSON (detections + attributes) → {geojson_path}")
+    else:
+        print_info("No crops_index.csv found — skipped the geo-referenced "
+                   "GeoJSON (crops folder was not produced by the OD crop export).")
+
+    print_completion_banner(Path(crops_dir))
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -730,10 +1093,15 @@ def main():
         if torch.cuda.is_available():
             print_info("Using GPU...")
 
-        if mode == "full":
-            run_full_pipeline()
-        else:
-            run_inference_pipeline()
+        workflows = {
+            "full": run_full_pipeline,
+            "prepare": run_prepare_pipeline,
+            "train_od": run_od_training_pipeline,
+            "infer_od": run_od_inference_pipeline,
+            "train_ma": run_ma_training_pipeline,
+            "infer_ma": run_ma_inference_pipeline,
+        }
+        workflows[mode]()
 
     except KeyboardInterrupt:
         console.print("\n\n  [yellow]⚠ Pipeline interrupted. Thank you for using ODEON.[/yellow]\n")

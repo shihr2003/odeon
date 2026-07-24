@@ -21,6 +21,7 @@ from utils.device import get_device, is_gpu_device
 from models.yolo import load_yolo_model
 from models.rtdetr import load_rtdetr_model
 from models.frcnn import load_frcnn_model
+from models.ssd import load_ssd_model
 from data.coco import yolo_to_coco, CocoDetection, detection_collate_fn
 from train.torch_metrics import (
     save_sample_batch, plot_training_curves, plot_confusion_matrix,
@@ -49,6 +50,7 @@ def variant_of(train_cfg: TrainConfig) -> str:
         "yolo": train_cfg.yolo_variant,
         "rtdetr": train_cfg.rtdetr_variant,
         "frcnn": train_cfg.frcnn_variant,
+        "ssd": train_cfg.ssd_variant,
     }.get(train_cfg.model_type, train_cfg.yolo_variant)
 
 
@@ -232,7 +234,7 @@ def train_rtdetr(data_yaml: Path,
     return best_dst
 
 
-# Faster R-CNN training (torchvision)
+# Torchvision detector training (Faster R-CNN / SSD)
 
 def _build_optimizer(params, train_cfg: TrainConfig):
     """Build a torch optimizer from TrainConfig (AdamW / Adam / SGD)."""
@@ -370,14 +372,23 @@ def _positive_first_indices(ds) -> list:
     return pos + neg
 
 
-def train_frcnn(prepared_dir: Path,
-                train_cfg: TrainConfig,
-                proj_cfg: ProjConfig,
-                device: torch.device
-                ) -> Path:
+def _load_torch_detector(train_cfg: TrainConfig, num_classes: int):
+    """Construct the torchvision detector selected by train_cfg.model_type."""
+    if train_cfg.model_type == "frcnn":
+        return load_frcnn_model(train_cfg.frcnn_variant, num_classes, train_cfg.pretrained)
+    if train_cfg.model_type == "ssd":
+        return load_ssd_model(train_cfg.ssd_variant, num_classes, train_cfg.pretrained)
+    raise ValueError(f"Not a torchvision detector type: '{train_cfg.model_type}'")
+
+
+def train_torch_detector(prepared_dir: Path,
+                         train_cfg: TrainConfig,
+                         proj_cfg: ProjConfig,
+                         device: torch.device
+                         ) -> Path:
     """
-    Trains a Faster R-CNN model on the COCO-formatted prepared directory.
-    `prepared_dir` holds <split>/images and <split>/annotations.json.
+    Trains a torchvision detector (Faster R-CNN or SSD) on the COCO-formatted
+    prepared directory. `prepared_dir` holds <split>/images and <split>/annotations.json.
     Returns the path to best.pt (a bundle: state_dict + metadata for inference).
     """
     prepared_dir = Path(prepared_dir)
@@ -402,22 +413,25 @@ def train_frcnn(prepared_dir: Path,
     class_names = {c["id"]: c["name"] for c in categories}
     num_classes = len(categories) + 1                        # + background
 
-    model = load_frcnn_model(train_cfg.frcnn_variant, num_classes, train_cfg.pretrained)
+    model = _load_torch_detector(train_cfg, num_classes)
     model.to(device)
 
-    # Datasets / loaders
+    # Datasets / loaders. drop_last (when we can afford it) protects models
+    # with BatchNorm (e.g. SSDLite) from crashing on a trailing batch of 1.
     batch = train_cfg.batch_size if train_cfg.batch_size and train_cfg.batch_size > 0 else 8
     pin = is_gpu_device(device)
     train_ds = CocoDetection(prepared_dir / "train" / "images", train_json)
     train_loader = DataLoader(train_ds, batch_size=batch, shuffle=True,
                               num_workers=train_cfg.num_workers, pin_memory=pin,
-                              collate_fn=detection_collate_fn)
+                              collate_fn=detection_collate_fn,
+                              drop_last=len(train_ds) > batch)
     val_ds = val_loader = coco_gt = None
     if val_json.exists():
         val_ds = CocoDetection(prepared_dir / "val" / "images", val_json)
         val_loader = DataLoader(val_ds, batch_size=batch, shuffle=False,
                                 num_workers=train_cfg.num_workers, pin_memory=pin,
-                                collate_fn=detection_collate_fn)
+                                collate_fn=detection_collate_fn,
+                                drop_last=len(val_ds) > batch)
         # Build the COCO ground-truth once (reused every epoch for mAP).
         import contextlib, io
         from pycocotools.coco import COCO
@@ -439,8 +453,8 @@ def train_frcnn(prepared_dir: Path,
 
     def _save_bundle():
         torch.save({
-            "model_type": "frcnn",
-            "variant": train_cfg.frcnn_variant,
+            "model_type": train_cfg.model_type,
+            "variant": variant_of(train_cfg),
             "num_classes": num_classes,
             "class_names": class_names,
             "state_dict": model.state_dict(),
@@ -453,8 +467,8 @@ def train_frcnn(prepared_dir: Path,
 
     total_batches = len(train_loader)
 
-    # --- Stability aids for Faster R-CNN (random detection head on a pretrained
-    # backbone is prone to exploding gradients early on) ---
+    # --- Stability aids (a random detection head on a pretrained backbone is
+    # prone to exploding gradients early on, for both Faster R-CNN and SSD) ---
     # Linear LR warmup over the first epoch ramps the LR up from near-zero so the
     # first noisy gradients don't blow up the weights.
     warmup_iters = min(1000, max(1, total_batches - 1))
@@ -573,11 +587,11 @@ def train(data_yaml: Path,
         return train_yolo(data_yaml, train_cfg, proj_cfg, device)
     elif train_cfg.model_type == "rtdetr":
         return train_rtdetr(data_yaml, train_cfg, proj_cfg, device)
-    elif train_cfg.model_type == "frcnn":
+    elif train_cfg.model_type in ("frcnn", "ssd"):
         # For torch models the data_yaml is the prepared dir (holds COCO jsons).
-        return train_frcnn(data_yaml, train_cfg, proj_cfg, device)
+        return train_torch_detector(data_yaml, train_cfg, proj_cfg, device)
     else:
         raise ValueError(
             f"Unsupported model type: '{train_cfg.model_type}'. "
-            f"Currently supported: 'yolo', 'rtdetr', 'frcnn'"
+            f"Currently supported: 'yolo', 'rtdetr', 'frcnn', 'ssd'"
         )

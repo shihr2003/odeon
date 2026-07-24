@@ -22,17 +22,22 @@ def pred_to_geodf(predictions: list[PredictionResult],
     """
     Convert PredictionResult list to a GeoDataFrame
     with Shapely Polygon geometries (from bboxes), class columns, and confidence.
+    Predictions classified by the MA stage add one attr_<name> probability
+    column per attribute.
     """
-    records = [
-        {
+    records = []
+    for p in predictions:
+        record = {
             "pred_id": p.pred_id,
             "class_id": p.class_id,
             "class_name": p.class_name,
             "confidence": p.confidence,
             "geometry": bbox_to_polygon(p.bbox_geo),
         }
-        for p in predictions
-    ]
+        if p.attributes:
+            for name, prob in p.attributes.items():
+                record[f"attr_{name}"] = round(float(prob), 4)
+        records.append(record)
     return gpd.GeoDataFrame(records, crs=f"EPSG:{crs_epsg}")
 
 
@@ -61,6 +66,7 @@ def export_csv(pred_gdf: gpd.GeoDataFrame,
     df = df.drop(columns="geometry")
 
     columns = ["pred_id", "class_id", "class_name", "confidence", "xmin", "ymin", "xmax", "ymax"]
+    columns += sorted(c for c in df.columns if c.startswith("attr_"))
     df = df[[c for c in columns if c in df.columns]]
 
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -95,7 +101,16 @@ def visualization(imgs: ImageMeta,
 
     if not pred_gdf.empty:
         pred_gdf.plot(ax=ax, facecolor="none", edgecolor="red", linewidth=1.5)
-        [ax.annotate(row.class_id, (row.geometry.centroid.x, row.geometry.centroid.y), color="red", fontsize=6, ha="center") for _, row in pred_gdf.iterrows()]
+        attr_columns = [c for c in pred_gdf.columns if c.startswith("attr_")]
+        for _, row in pred_gdf.iterrows():
+            text = str(row.class_id)
+            # Append abbreviated names of attributes classified as present
+            present = [c[len("attr_"):][:4] for c in attr_columns
+                       if row[c] == row[c] and float(row[c]) >= 0.5]
+            if present:
+                text += "\n" + ",".join(present)
+            ax.annotate(text, (row.geometry.centroid.x, row.geometry.centroid.y),
+                        color="red", fontsize=6, ha="center")
 
     ax.set_xlabel("X")
     ax.set_ylabel("Y")
