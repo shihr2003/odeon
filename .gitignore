@@ -1,2 +1,18 @@
 /train/yolo11n.pt
 /train/yolo11m.pt
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+
+# Virtual environments
+.venv/
+venv/
+
+# macOS
+.DS_Store
+
+# Local dev artifacts
+dev_testing/
+output/
