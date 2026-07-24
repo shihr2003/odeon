@@ -21,16 +21,15 @@ Run the program:
 python main.py
 ```
 
+## Workflow Choices
 You'll be prompted to choose one of six workflows:
 
-1. **Full Pipeline** — data prep → OD training → MA training (when attributes exist) → inference → export
-2. **Prepare Data** — chips → split → balance → augment → a reusable, model-agnostic prepared dataset
+1. **Full Pipeline** — data prep → OD training → MAC training → inference → export
+2. **Chip Preparation** — chips → split → balance → augment → a reusable, model-agnostic prepared dataset
 3. **Train OD Model** — train any supported detector on an existing prepared dataset (no chip regeneration)
 4. **OD Inference** — run trained weights on new images, optionally exporting detection crops
-5. **Train MA Classifier** — train the multi-attribute classifier on an existing prepared dataset
-6. **MA Inference** — classify attributes on cropped feature chips (from OD's crop export or hand-prepared)
-
-A prepared dataset (workflow 2) always contains YOLO labels + `data.yaml`, COCO `annotations.json`, and a `manifest.json` — so every model type (and the MA stage) can train from the **same** set of (augmented) chips without regenerating them.
+5. **Train MAC Classifier** — train the multi-attribute classifier on an existing prepared dataset
+6. **MAC Inference** — classify attributes on cropped feature chips (from OD's crop export or hand-prepared)
 
 ## What You Need
 
@@ -164,18 +163,18 @@ Choose one or more output formats:
 - **CSV** — tabular format with bounding box coordinates (incl. `attr_*` columns when present)
 - **PNG** — visualization overlay on the original raster image
 
-## Multi-Attribute (MA) Classification
+### 11. Multi-Attribute Classification (MAC)
 
-The MA stage answers "what does this feature contain?" for every detected feature — one shared multi-label classifier (default: ResNet-50, ImageNet pretrained) over per-feature crops with a configurable context margin (default 50% of the bbox size per side).
+The MAC stage answers "what does this feature contain?" for every detected feature — one shared multi-label classifier (default: ResNet-50, ImageNet pretrained) over per-feature crops with a configurable context margin (default 50% of the bbox size per side).
 
 **Where the attribute labels come from — two flexible paths:**
 
 1. **Attribute columns in your labels GeoJSON** (detected during data preparation, stored in the dataset manifest). Blank cells mean "unlabeled" and are masked out of the training loss, so partially annotated datasets still train.
 2. **The annotation template** — if your data has no attributes, the Train-MA workflow exports `ma_annotations.csv` (one row per labeled feature with full metadata: class, source image, geo coordinates, crop thumbnail path) plus a folder of crop thumbnails. Fill the attribute cells in Excel/QGIS (`1/0`, `yes/no`; blank = unknown), then re-run the workflow and import the CSV.
 
-**MA training** (workflow 5) crops labeled features from the prepared chips — optionally including the offline-augmented copies, whose boxes stay linked to their source features — and logs per-epoch loss, macro-F1, precision and recall, with early stopping on validation macro-F1. Weights are saved as `ma_best.pt`.
+**MAC training** (workflow 5) crops labeled features from the prepared chips — optionally including the offline-augmented copies, whose boxes stay linked to their source features — and logs per-epoch loss, macro-F1, precision and recall, with early stopping on validation macro-F1. Weights are saved as `ma_best.pt`.
 
-**MA inference** (workflow 6) reads any folder of cropped chips, writes `ma_predictions.csv` (per-attribute probability + 0/1 decision), and — when the folder came from OD's crop export — a geo-referenced `ma_predictions.geojson` with the detections and their attributes.
+**MAC inference** (workflow 6) reads any folder of cropped chips, writes `ma_predictions.csv` (per-attribute probability + 0/1 decision), and — when the folder came from OD's crop export — a geo-referenced `ma_predictions.geojson` with the detections and their attributes.
 
 ## Supported Models
 
