@@ -9,17 +9,36 @@ touches the datasets themselves — removing a project only unregisters it.
 Author: Casey H. Shi
 """
 
+import fcntl
 import json
 import os
 import uuid
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
 REGISTRY_PATH = Path.home() / ".odeon" / "projects.json"
+LOCK_PATH = REGISTRY_PATH.with_suffix(".lock")
 
 
 class RegistryError(Exception):
     """User-facing registry problem (bad path, unknown project, duplicate)."""
+
+
+@contextmanager
+def _locked():
+    """
+    Exclusive advisory lock for read-modify-write cycles. The registry is
+    edited by both the web server and job subprocesses (e.g. a prepare job
+    registering its finished dataset), so mutations must not interleave.
+    """
+    REGISTRY_PATH.parent.mkdir(parents=True, exist_ok=True)
+    with open(LOCK_PATH, "w") as lock_file:
+        fcntl.flock(lock_file, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(lock_file, fcntl.LOCK_UN)
 
 
 def _read() -> list[dict]:
@@ -66,36 +85,38 @@ def add_project(name: str, prepared_dir: str) -> dict:
             f"directory created by ODEON's data-preparation workflow (>= 0.3)."
         )
 
-    projects = _read()
-    if any(Path(p["prepared_dir"]) == path for p in projects):
-        raise RegistryError(f"Already registered: {path}")
-
-    project = {
-        "id": uuid.uuid4().hex[:8],
-        "name": name,
-        "prepared_dir": str(path),
-        "created": datetime.now().isoformat(timespec="seconds"),
-        "last_opened": None,
-    }
-    projects.append(project)
-    _write(projects)
+    with _locked():
+        projects = _read()
+        if any(Path(p["prepared_dir"]) == path for p in projects):
+            raise RegistryError(f"Already registered: {path}")
+        project = {
+            "id": uuid.uuid4().hex[:8],
+            "name": name,
+            "prepared_dir": str(path),
+            "created": datetime.now().isoformat(timespec="seconds"),
+            "last_opened": None,
+        }
+        projects.append(project)
+        _write(projects)
     return project
 
 
 def touch_project(project_id: str) -> None:
     """Record that a project was just opened."""
-    projects = _read()
-    for project in projects:
-        if project["id"] == project_id:
-            project["last_opened"] = datetime.now().isoformat(timespec="seconds")
-            _write(projects)
-            return
+    with _locked():
+        projects = _read()
+        for project in projects:
+            if project["id"] == project_id:
+                project["last_opened"] = datetime.now().isoformat(timespec="seconds")
+                _write(projects)
+                return
 
 
 def remove_project(project_id: str) -> None:
     """Unregister a project. The dataset on disk is left untouched."""
-    projects = _read()
-    remaining = [p for p in projects if p["id"] != project_id]
-    if len(remaining) == len(projects):
-        raise RegistryError(f"Unknown project id: {project_id}")
-    _write(remaining)
+    with _locked():
+        projects = _read()
+        remaining = [p for p in projects if p["id"] != project_id]
+        if len(remaining) == len(projects):
+            raise RegistryError(f"Unknown project id: {project_id}")
+        _write(remaining)

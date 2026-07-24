@@ -75,9 +75,13 @@ export async function render(root) {
 
   root.replaceChildren(
     el("div", { class: "page-head" },
-      el("h2", {}, "Projects"),
+      el("div", { class: "row" },
+        el("h2", {}, "Projects"),
+        el("span", { class: "spacer" }),
+        el("a", { class: "btn accent small", href: "#/prepare" }, "＋ Prepare a new dataset")),
       el("p", {}, "Each project is a prepared ODEON dataset. Open one to " +
-        "review its chips, refine bounding boxes and label attributes.")),
+        "review chips, refine boxes, label attributes, train models and " +
+        "explore detection results.")),
     projects.length
       ? el("div", { class: "project-grid" },
           projects.map((entry) => projectCard(entry, reload)))

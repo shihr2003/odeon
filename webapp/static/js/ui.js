@@ -37,3 +37,54 @@ export function debounce(fn, ms = 250) {
   let timer;
   return (...args) => { clearTimeout(timer); timer = setTimeout(() => fn(...args), ms); };
 }
+
+// Declarative form builder: each call adds a labeled input to `rows` and a
+// typed getter to `values()`. Keeps the pipeline-config forms readable.
+export function formBuilder() {
+  const getters = {};
+  const rows = [];
+  const add = (name, label, input, get) => {
+    getters[name] = get;
+    rows.push(el("div", { class: "form-field" },
+      el("label", { class: "lbl" }, label), input));
+    return input;
+  };
+  return {
+    rows,
+    text(name, label, value = "", attrs = {}) {
+      const input = el("input", { class: "field", value, ...attrs });
+      return add(name, label, input, () => input.value.trim());
+    },
+    num(name, label, value, attrs = {}) {
+      const input = el("input", { class: "field", type: "number", value, ...attrs });
+      return add(name, label, input, () => Number(input.value));
+    },
+    select(name, label, options, selected) {
+      const input = el("select", { class: "field" },
+        options.map((o) => {
+          const [value, text] = Array.isArray(o) ? o : [o, o];
+          return el("option", { value, selected: value === selected ? "" : null }, text);
+        }));
+      return add(name, label, input, () => input.value);
+    },
+    check(name, label, checked = false) {
+      const input = el("input", { type: "checkbox" });
+      input.checked = checked;
+      rows.push(el("label", { class: "form-check" }, input, label));
+      getters[name] = () => input.checked;
+      return input;
+    },
+    values() {
+      return Object.fromEntries(
+        Object.entries(getters).map(([name, get]) => [name, get()]));
+    },
+  };
+}
+
+export const STATUS_LABELS = {
+  running: "running", succeeded: "done", failed: "failed", canceled: "canceled",
+};
+export const statusPill = (status) =>
+  el("span", { class: `status-pill ${status}` },
+    status === "running" ? el("span", { class: "spin" }) : null,
+    STATUS_LABELS[status] || status);

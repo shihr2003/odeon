@@ -42,4 +42,25 @@ export const api = {
       { values }),
   addAttribute: (id, name) =>
     request("POST", `api/projects/${id}/attributes`, { name }),
+
+  jobs: (params = {}) =>
+    request("GET", "api/jobs?" + new URLSearchParams(params)),
+  createJob: (type, title, config, projectId = null) =>
+    request("POST", "api/jobs", { type, title, config, project_id: projectId }),
+  job: (id) => request("GET", `api/jobs/${id}`),
+  jobLog: (id) => request("GET", `api/jobs/${id}/log`),
+  cancelJob: (id) => request("POST", `api/jobs/${id}/cancel`),
+  jobMetrics: (id) => request("GET", `api/jobs/${id}/metrics`),
+  jobResults: (id) => request("GET", `api/jobs/${id}/results`),
+  resultImageUrl: (id, name) =>
+    `api/jobs/${id}/results/image/${encodeURIComponent(name)}`,
+  exportFileUrl: (id, name) =>
+    `api/jobs/${id}/results/file/${encodeURIComponent(name)}`,
+
+  checkPath: (path, kind = "dir", extensions = null) =>
+    request("POST", "api/check-path", { path, kind, extensions }),
+  detectAttributes: (labelsPath) =>
+    request("GET", "api/detect-attributes?" +
+      new URLSearchParams({ labels_path: labelsPath })),
+  projectWeights: (id) => request("GET", `api/projects/${id}/weights`),
 };
