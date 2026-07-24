@@ -16,6 +16,9 @@ from config import ImageMeta, InferenceConfig, PredictionResult
 from utils.geo import normalize_to_rgb
 from tiling.checks import compute_nodata_fraction
 
+# Index file written next to exported detection crops (consumed by MA inference)
+CROPS_INDEX_NAME = "crops_index.csv"
+
 
 # Helper functions
 def generate_tile_grid(image_meta: ImageMeta,
@@ -97,19 +100,24 @@ def predict_tiles(weights_path: Path,
     tiles_done = 0
 
     # Supported model types:
-    frcnn_names = None                  # set only for torchvision detectors
+    torch_names = None                  # set only for torchvision detectors
     if model_type.lower() == "yolo":
         model = YOLO(str(weights_path))
     elif model_type.lower() == "rtdetr":
         from ultralytics import RTDETR
         model = RTDETR(str(weights_path))
-    elif model_type.lower() == "frcnn":
-        from models.frcnn import load_frcnn_model
+    elif model_type.lower() in ("frcnn", "ssd"):
         bundle = torch.load(str(weights_path), map_location=device)
-        model = load_frcnn_model(bundle["variant"], bundle["num_classes"], pretrained=False)
+        bundle_type = bundle.get("model_type", model_type.lower())
+        if bundle_type == "ssd":
+            from models.ssd import load_ssd_model
+            model = load_ssd_model(bundle["variant"], bundle["num_classes"], pretrained=False)
+        else:
+            from models.frcnn import load_frcnn_model
+            model = load_frcnn_model(bundle["variant"], bundle["num_classes"], pretrained=False)
         model.load_state_dict(bundle["state_dict"])
         model.to(device).eval()
-        frcnn_names = bundle["class_names"]            # {label:int -> name}
+        torch_names = bundle["class_names"]            # {label:int -> name}
     else:
         print("Unknown model type:", model_type)
         return results_out
@@ -124,9 +132,9 @@ def predict_tiles(weights_path: Path,
                 progress_callback(tiles_done, total_tiles)
             continue
 
-        # torchvision detector branch (Faster R-CNN): expects a list of
+        # torchvision detector branch (Faster R-CNN / SSD): expects a list of
         # [3, H, W] float tensors in [0, 1]; returns {boxes, labels, scores} per tile.
-        if frcnn_names is not None:
+        if torch_names is not None:
             tensors = [(batch_tensor[i] / 255.0).to(device)
                        for i in range(batch_tensor.shape[0])]
             with torch.no_grad():
@@ -144,7 +152,7 @@ def predict_tiles(weights_path: Path,
                         PredictionResult(
                             pred_id=pred_counter,
                             class_id=lab - 1,                  # undo background offset
-                            class_name=frcnn_names.get(lab, str(lab)),
+                            class_name=torch_names.get(lab, str(lab)),
                             confidence=float(score),
                             bbox_geo=tuple(box.tolist()),      # pixel coords; geo in postprocess
                         ),
@@ -190,3 +198,70 @@ def predict_tiles(weights_path: Path,
             progress_callback(tiles_done, total_tiles)
 
     return results_out
+
+
+# Detection-crop export (bridge between OD inference and MA inference)
+
+def crop_name(image_stem: str, pred_id: int) -> str:
+    """Deterministic crop filename for a detection (shared with MA inference)."""
+    return f"{image_stem}_det{pred_id:05d}.png"
+
+
+def export_detection_crops(detections: list[PredictionResult],
+                           image_meta: ImageMeta,
+                           crops_dir: Path,
+                           crop_margin: float = 0.5) -> int:
+    """
+    Save one context-padded PNG crop per final detection into crops_dir and
+    append matching rows to crops_index.csv (created with a header on first
+    write). The index carries the geo metadata MA inference needs to merge
+    attribute classifications back into a detections GeoJSON.
+    Returns the number of crops written.
+    """
+    import csv
+    import cv2
+    from rasterio.windows import from_bounds
+
+    crops_dir = Path(crops_dir)
+    crops_dir.mkdir(parents=True, exist_ok=True)
+    index_path = crops_dir / CROPS_INDEX_NAME
+    write_header = not index_path.exists()
+
+    written = 0
+    with rasterio.open(image_meta.path) as src, \
+            open(index_path, "a", newline="") as index_file:
+        writer = csv.writer(index_file)
+        if write_header:
+            writer.writerow(["crop_file", "source_image", "pred_id",
+                             "class_id", "class_name", "confidence",
+                             "minx", "miny", "maxx", "maxy", "crs_epsg"])
+
+        for pred in detections:
+            minx, miny, maxx, maxy = pred.bbox_geo
+            pad_x = (maxx - minx) * crop_margin
+            pad_y = (maxy - miny) * crop_margin
+            window = from_bounds(minx - pad_x, miny - pad_y,
+                                 maxx + pad_x, maxy + pad_y,
+                                 transform=src.transform)
+            window = window.round_lengths().round_offsets()
+            if window.width < 2 or window.height < 2:
+                continue
+
+            chip_array = src.read(window=window, boundless=True,
+                                  fill_value=image_meta.nodata_value or 0)
+            chip_array = normalize_to_rgb(chip_array)                # (3, H, W)
+            if chip_array.dtype != np.uint8:
+                chip_array = chip_array.astype(np.uint8)
+
+            file_name = crop_name(image_meta.path.stem, pred.pred_id)
+            img_bgr = cv2.cvtColor(np.transpose(chip_array, (1, 2, 0)),
+                                   cv2.COLOR_RGB2BGR)
+            cv2.imwrite(str(crops_dir / file_name), img_bgr)
+
+            writer.writerow([file_name, str(image_meta.path), pred.pred_id,
+                             pred.class_id, pred.class_name,
+                             f"{pred.confidence:.4f}",
+                             minx, miny, maxx, maxy, image_meta.crs_epsg])
+            written += 1
+
+    return written

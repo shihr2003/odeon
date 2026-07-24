@@ -49,7 +49,9 @@ def build_augmentation_pipeline(aug_cfg: AugmentationConfig, bbox_format: str="y
         transforms,
         bbox_params=A.BboxParams(
             format=bbox_format,
-            label_fields=["class_ids"],
+            # feature_ids ride along with class_ids so augmented boxes stay
+            # linked to their source GeoJSON feature (and its attributes)
+            label_fields=["class_ids", "feature_ids"],
             min_visibility=0.2,         # drop bboxes that lose >80% area
         ),
         seed=aug_cfg.random_seed,
@@ -58,15 +60,23 @@ def build_augmentation_pipeline(aug_cfg: AugmentationConfig, bbox_format: str="y
 
 def augment_training_data(prepared_dir: Path,
                           aug_cfg: AugmentationConfig,
+                          manifest: dict = None,
                           ) -> int:
     """
     Augments only chips in the training split.
     For each chip, generates aug_cfg.n_augmentations augmented copies saved alongside originals.
     Returns total number of augmented chips created.
+    If a dataset manifest is given, each augmented chip is appended to it
+    (augmented_from set, boxes keeping their source feature_ids).
     """
     # Seed global RNG state for albumentations (which reads from np.random internally)
     random.seed(aug_cfg.random_seed)
     np.random.seed(aug_cfg.random_seed)
+
+    manifest_chips = {}
+    if manifest is not None:
+        from data.manifest import chips_by_id
+        manifest_chips = chips_by_id(manifest)
 
     pipeline = build_augmentation_pipeline(aug_cfg)
     images_dir = prepared_dir / "train" / "images"
@@ -77,6 +87,13 @@ def augment_training_data(prepared_dir: Path,
         chip_id = img_path.stem
         lbl_path = labels_dir / f"{chip_id}.txt"
         bboxes, class_ids = read_yolo_labels(lbl_path)
+
+        # Source-feature link per box (aligned with the label file's line order)
+        parent_record = manifest_chips.get(chip_id)
+        if parent_record and len(parent_record["boxes"]) == len(bboxes):
+            feature_ids = [b["feature_id"] for b in parent_record["boxes"]]
+        else:
+            feature_ids = [-1] * len(bboxes)
 
         # Clamp bboxes so derived corners stay in [0, 1]
         clamped = []
@@ -101,6 +118,7 @@ def augment_training_data(prepared_dir: Path,
                     image=image,
                     bboxes=bboxes,
                     class_ids=class_ids,
+                    feature_ids=feature_ids,
                 )
                 if not np.array_equal(augmented["image"], image):
                     break
@@ -117,6 +135,26 @@ def augment_training_data(prepared_dir: Path,
                 augmented["bboxes"],
                 augmented["class_ids"],
             )
+
+            # Record the augmented chip in the manifest (no geo bounds: the
+            # transformed image is no longer georeferenced)
+            if manifest is not None:
+                manifest["chips"].append({
+                    "chip_id": aug_id,
+                    "split": "train",
+                    "kind": parent_record["kind"] if parent_record else "pos",
+                    "source_image": parent_record["source_image"] if parent_record else None,
+                    "crs_epsg": parent_record["crs_epsg"] if parent_record else None,
+                    "bounds": None,
+                    "boxes": [
+                        {"feature_id": int(fid), "class_id": int(cls),
+                         "bbox": [float(v) for v in bbox]}
+                        for bbox, cls, fid in zip(augmented["bboxes"],
+                                                  augmented["class_ids"],
+                                                  augmented["feature_ids"])
+                    ],
+                    "augmented_from": chip_id,
+                })
             count += 1
 
     return count

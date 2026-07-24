@@ -62,6 +62,7 @@ class Chip:
     chip_size: float                    # chip_size in pixels
     crs_epsg: int = field(default=4326, kw_only=True)
     data_split: str = field(default='train', kw_only=True)      # which dataset this chip belongs to
+    bounds: Optional[Tuple[float, float, float, float]] = field(default=None, kw_only=True)  # geo (minx, miny, maxx, maxy)
     source_image: Path                  # which raster it came from
 
 @dataclass
@@ -70,6 +71,9 @@ class PosChip(Chip):
     label_polygons: List                # shapely geometries (always populated)
     label_bboxes: List[Tuple[int, float, float, float, float]]  # (class_id, x, y, w, h)
     class_ids: List[int]                # which classes are present in this chip
+    # source-feature row index (in the labels GeoJSON) per bbox, aligned with label_bboxes;
+    # links each box to its feature attributes for the multi-attribute (MA) stage
+    label_feature_ids: List[int] = field(default_factory=list, kw_only=True)
 
 @dataclass
 class NegChip(Chip):
@@ -151,6 +155,9 @@ class TrainConfig:
     # F-R-CNN specifics
     frcnn_variant: str = "fasterrcnn_resnet50_fpn"
     frcnn_img_size: int = 512
+    # SSD specifics
+    ssd_variant: str = "ssd300_vgg16"
+    ssd_img_size: int = 512
     n_log_samples: int = 8 # How many chips to draw in the train_batch mosaics
     # to do: add a lr scheduler, grad_clipping, other models
 
@@ -164,6 +171,30 @@ class InferenceConfig:
     # to do: add merge_method like soft-nms
 
 @dataclass
+class MATrainConfig:
+    """Training settings for the multi-attribute (MA) classifier stage."""
+    backbone: str = "resnet50"          # see models/ma_classifier.py for variants
+    img_size: int = 224                 # crop resize fed to the classifier
+    crop_margin: float = 0.5            # context added around each feature bbox (fraction of bbox size per side)
+    use_augmented_chips: bool = True    # also crop from offline-augmented train chips
+    flip_augment: bool = True           # light on-the-fly flips during training
+    epochs: int = 100
+    batch_size: int = 32
+    learning_rate: float = 0.0001
+    weight_decay: float = 0.0
+    optimizer: str = "AdamW"
+    patience: int = 10
+    num_workers: int = 4
+    pretrained: bool = True             # start from ImageNet weights
+    random_seed: int = 42
+
+@dataclass
+class MAInferenceConfig:
+    """Inference settings for the multi-attribute (MA) classifier stage."""
+    batch_size: int = 32
+    decision_threshold: float = 0.5     # probability above which an attribute counts as present
+
+@dataclass
 class PredictionResult:
     """Single detection result with geo-coordinates."""
     pred_id: int
@@ -171,3 +202,5 @@ class PredictionResult:
     class_name: str
     confidence: float
     bbox_geo: Tuple[float, float, float, float]    # for object-detection tasks only
+    # multi-attribute stage output: {attribute_name: probability}, None until classified
+    attributes: Optional[dict] = None
