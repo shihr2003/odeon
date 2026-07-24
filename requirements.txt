@@ -12,5 +12,7 @@ albumentations >= 2.0.8
 opencv-python >= 4.8        # uses to resave GeoTIFF chips as PNG
 ultralytics >= 8.4.25
 rich >= 13.0
+fastapi >= 0.110           # ODEON Web (browser workbench) API server
+uvicorn >= 0.29            # ODEON Web ASGI server
 pycocotools >= 2.0.11       # COCO mAP eval for torchvision detectors (Faster R-CNN / SSD)
 matplotlib >= 3.5           # training curves / diagnostics + prediction visualization

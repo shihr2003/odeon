@@ -16,3 +16,6 @@ venv/
 # Local dev artifacts
 dev_testing/
 output/
+
+# Claude Code local config
+.claude/
