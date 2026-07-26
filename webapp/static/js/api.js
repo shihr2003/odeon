@@ -62,5 +62,8 @@ export const api = {
   detectAttributes: (labelsPath) =>
     request("GET", "api/detect-attributes?" +
       new URLSearchParams({ labels_path: labelsPath })),
+  geojsonColumns: (labelsPath) =>
+    request("GET", "api/geojson-columns?" +
+      new URLSearchParams({ labels_path: labelsPath })),
   projectWeights: (id) => request("GET", `api/projects/${id}/weights`),
 };

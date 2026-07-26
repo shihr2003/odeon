@@ -90,8 +90,14 @@ def run_prepare(cfg: dict, update) -> dict:
     labels_gdf = reproject_to_crs(labels_gdf, images_src[0].crs_epsg)
     labels_gdf = labels_gdf.reset_index(drop=True)
     attribute_columns = list(cfg.get("attribute_columns") or [])
+    source_image_column = cfg.get("source_image_column") or None
+    if source_image_column and source_image_column not in labels_gdf.columns:
+        print(f"      note: source-image column '{source_image_column}' not in "
+              f"labels — falling back to automatic image selection.")
+        source_image_column = None
     print(f"      {len(images_src)} rasters, {len(labels_gdf)} labels, "
-          f"{len(classes)} classes, attributes: {attribute_columns or 'none'}")
+          f"{len(classes)} classes, attributes: {attribute_columns or 'none'}, "
+          f"source-image column: {source_image_column or 'none'}")
 
     chip_cfg = ChipConfig(
         chip_size=int(cfg.get("chip_size", 512)),
@@ -112,7 +118,8 @@ def run_prepare(cfg: dict, update) -> dict:
     pos = extract_positive_chips(labels_gdf=labels_gdf, images_src=images_src,
                                  chip_cfg=chip_cfg,
                                  pos_output_dir=proj.pos_chips_dir,
-                                 model_type="yolo")
+                                 model_type="yolo",
+                                 source_image_column=source_image_column)
     print(f"      {len(pos)} positive chips ({time.time() - t0:.1f}s)")
 
     print("[3/6] Sampling negative chips…")
@@ -161,7 +168,8 @@ def run_prepare(cfg: dict, update) -> dict:
     )
     manifest = build_manifest(
         chips=balanced, classes=classes, attribute_names=attribute_columns,
-        features=build_feature_table(labels_gdf, attribute_columns),
+        features=build_feature_table(labels_gdf, attribute_columns,
+                                     source_image_column=source_image_column),
         configs={"chip": chip_cfg, "negative_sampling": neg_cfg,
                  "split": split_cfg, "balance": bal_cfg, "augmentation": aug_cfg},
         master_seed=seed, version=cfg.get("odeon_version"),

@@ -49,30 +49,43 @@ export async function render(root) {
   hardNegInput.addEventListener("blur", () =>
     validatePath(hardNegInput, hardNegHint, "file", [".geojson", ".json"]));
 
-  // Attribute columns: detected from the labels file on demand
+  // Source-image column: which raster each label was digitized on. When set,
+  // chips are cut from that image (fixes misalignment with offset rasters).
+  const srcImgSelect = el("select", { class: "field" },
+    el("option", { value: "" }, "— none (auto-select image) —"));
+
+  // Columns are read from the labels file on demand (attributes + all columns).
   const attrList = el("div", { class: "row wrap", style: "gap:10px" },
     el("span", { class: "faint", style: "font-size:12.5px" },
-      "Optional — detect boolean-like columns (0/1, yes/no) in the labels " +
-      "GeoJSON to carry into the multi-attribute stage."));
+      "Optional — scan the labels GeoJSON for boolean-like attribute columns " +
+      "(0/1, yes/no) and a source-image column."));
   const detectBtn = el("button", {
     class: "btn ghost small", type: "button",
     onclick: async () => {
       if (!labelsInput.value.trim()) { toast("Enter the labels path first", "err"); return; }
       detectBtn.disabled = true;
       try {
-        const { columns } = await api.detectAttributes(labelsInput.value);
-        attrList.replaceChildren(...(columns.length
-          ? columns.map((name) => {
+        const [{ columns: attrs }, { columns: allCols }] = await Promise.all([
+          api.detectAttributes(labelsInput.value),
+          api.geojsonColumns(labelsInput.value),
+        ]);
+        attrList.replaceChildren(...(attrs.length
+          ? attrs.map((name) => {
               const box = el("input", { type: "checkbox", dataset: { attr: name } });
               box.checked = true;
               return el("label", { class: "form-check", style: "margin:0" }, box, name);
             })
           : [el("span", { class: "muted", style: "font-size:12.5px" },
               "No attribute-like columns found — you can annotate later in the app.")]));
+        const guess = allCols.find((c) => /source.?image|raster|image|source|img/i.test(c));
+        srcImgSelect.replaceChildren(
+          el("option", { value: "" }, "— none (auto-select image) —"),
+          ...allCols.map((c) =>
+            el("option", { value: c, selected: c === guess ? "" : null }, c)));
       } catch (e) { toast(e.message, "err"); }
       detectBtn.disabled = false;
     },
-  }, "Detect attribute columns");
+  }, "Scan labels columns");
 
   const chips = formBuilder();
   chips.num("chip_size", "Chip size (px)", 512, { min: 64, max: 2048 });
@@ -122,6 +135,7 @@ export async function render(root) {
     }
     cfg.attribute_columns = [...attrList.querySelectorAll("input:checked")]
       .map((box) => box.dataset.attr).filter(Boolean);
+    cfg.source_image_column = srcImgSelect.value || "";
     launch.disabled = true;
     try {
       const job = await api.createJob("prepare",
@@ -141,7 +155,13 @@ export async function render(root) {
       section("Project", project),
       section("Input data", inputs,
         el("div", { style: "margin-top:12px" },
-          el("div", { class: "row", style: "margin-bottom:8px" }, detectBtn),
+          el("div", { class: "row", style: "margin-bottom:10px" }, detectBtn),
+          el("div", { class: "form-field", style: "max-width:340px;margin-bottom:12px" },
+            el("label", { class: "lbl" }, "Source image column (optional)"),
+            srcImgSelect,
+            el("span", { class: "faint", style: "font-size:11.5px;margin-top:4px" },
+              "If your labels record which raster each was drawn on, chips are " +
+              "cut from that image — fixes misalignment with overlapping/offset rasters.")),
           attrList)),
       section("Chips & negatives", chips),
       section("Split", split),

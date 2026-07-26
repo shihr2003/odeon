@@ -62,19 +62,29 @@ def chip_record(chip: Chip) -> dict:
 
 
 def build_feature_table(labels_gdf: gpd.GeoDataFrame,
-                        attribute_names: list[str]) -> dict:
+                        attribute_names: list[str],
+                        source_image_column: str = None) -> dict:
     """
     Per-source-feature records keyed by feature_id (positional row index):
-    {"class_id": int, "attributes": {name: 1|0|None}}.
+    {"class_id": int, "attributes": {name: 1|0|None}}. When
+    `source_image_column` is given, each record also carries "source_image"
+    (the raster the label was digitized on) as provenance.
     """
     labels_gdf = labels_gdf.reset_index(drop=True)
     attributes = parse_feature_attributes(labels_gdf, attribute_names)
+    has_source = bool(source_image_column) and source_image_column in labels_gdf.columns
     features = {}
     for feature_id in range(len(labels_gdf)):
-        features[str(feature_id)] = {
+        record = {
             "class_id": int(labels_gdf.iloc[feature_id]["class"]),
             "attributes": attributes.get(feature_id, {}),
         }
+        if has_source:
+            value = labels_gdf.iloc[feature_id][source_image_column]
+            record["source_image"] = (
+                str(value).strip() if value is not None and value == value
+                and str(value).strip() else None)
+        features[str(feature_id)] = record
     return features
 
 

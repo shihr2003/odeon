@@ -166,7 +166,11 @@ def job_log(job_id: str, tail_bytes: int = 64_000) -> str:
             f.seek(size - tail_bytes)
         data = f.read()
     text = data.decode("utf-8", errors="replace")
-    # Progress bars rewrite lines with \r — keep only each line's final state.
+    # Normalize Windows line endings FIRST, otherwise every "...\r\n" line would
+    # collapse to "" below (the \r sits at the line end) — which shows as a
+    # growing but blank log pane. Then handle the *bare* \r that progress bars
+    # use to rewrite a line in place, keeping only each line's final state.
+    text = text.replace("\r\n", "\n")
     return "\n".join(line.rsplit("\r", 1)[-1] for line in text.split("\n"))
 
 

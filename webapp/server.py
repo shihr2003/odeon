@@ -267,6 +267,17 @@ def get_detect_attributes(labels_path: str):
     return {"columns": detect_attribute_columns(read_geojson(path))}
 
 
+@api.get("/geojson-columns")
+def get_geojson_columns(labels_path: str):
+    """All non-geometry property columns — used to pick the source-image column."""
+    from data_io.vector import read_geojson
+    path = Path(labels_path).expanduser()
+    if not path.is_file():
+        raise DatasetError(f"Labels file not found: {path}")
+    gdf = read_geojson(path)
+    return {"columns": [c for c in gdf.columns if c != "geometry"]}
+
+
 @api.get("/projects/{project_id}/weights")
 def get_project_weights(project_id: str):
     """List .pt files under the project's weights directory."""
