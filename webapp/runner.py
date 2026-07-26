@@ -7,11 +7,24 @@ final status back. Stdout/stderr already point at the job's log.txt.
 Author: Casey H. Shi
 """
 
+import faulthandler
 import json
 import sys
 import traceback
 from datetime import datetime
 from pathlib import Path
+
+# Dump a native-level traceback to the log if a C extension (GDAL/rasterio,
+# torch, ...) crashes the interpreter, so a hard fault becomes a diagnosable
+# log entry instead of a silent dead job.
+faulthandler.enable()
+
+# Make sure our own text output is UTF-8 even if the parent env didn't take.
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, ValueError):
+        pass
 
 from webapp import jobs, pipeline
 
