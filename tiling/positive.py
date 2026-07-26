@@ -63,13 +63,43 @@ def labels_to_yolo_bbox(label_gdf: gpd.GeoDataFrame,
 
     return label_bboxes, feature_ids
 
+def resolve_source_images(labels_gdf: gpd.GeoDataFrame,
+                          images_src: List[ImageMeta],
+                          source_image_column: Optional[str]
+                          ) -> list[Optional[ImageMeta]]:
+    """
+    Map each label (by positional row index) to the ImageMeta it names in
+    `source_image_column`, matched by raster filename (with or without
+    extension, case-insensitive). Rows with no/blank/unmatched value get None
+    (chip generation then falls back to the lowest-nodata image).
+    """
+    if not source_image_column or source_image_column not in labels_gdf.columns:
+        return [None] * len(labels_gdf)
+
+    lookup: dict[str, ImageMeta] = {}
+    for image in images_src:
+        lookup[image.path.name.lower()] = image
+        lookup[image.path.stem.lower()] = image
+
+    preferred: list[Optional[ImageMeta]] = []
+    for value in labels_gdf[source_image_column].tolist():
+        if value is None or (isinstance(value, float) and value != value):
+            preferred.append(None)
+            continue
+        key = str(value).strip().lower()
+        preferred.append(lookup.get(key) or lookup.get(Path(key).stem.lower())
+                         if key else None)
+    return preferred
+
+
 # Core function
 def extract_positive_chips(
         labels_gdf: gpd.GeoDataFrame,
         images_src: List[ImageMeta],
         chip_cfg: ChipConfig,
         pos_output_dir: Path,
-        model_type: str = "yolo"
+        model_type: str = "yolo",
+        source_image_column: Optional[str] = None,
 ) -> list[PosChip]:
     """
     For each labeled feature:
@@ -89,6 +119,9 @@ def extract_positive_chips(
     # Positional row index == feature_id everywhere downstream (manifest, MA stage)
     labels_gdf = labels_gdf.reset_index(drop=True)
 
+    # Preferred source image per label (aligned to positional row index)
+    preferred_images = resolve_source_images(labels_gdf, images_src, source_image_column)
+
     for idx, row in enumerate(labels_gdf.itertuples(index=False), start=1):
         geometry = row.geometry
         if geometry is None or geometry.is_empty:
@@ -106,6 +139,7 @@ def extract_positive_chips(
             images=images_src,
             nodata_max_fraction=chip_cfg.nodata_max_fraction,
             offset_px=offset_px,
+            preferred_image=preferred_images[idx - 1],
         )
         if chip_result is None:
             continue

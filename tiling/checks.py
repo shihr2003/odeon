@@ -20,6 +20,12 @@ def compute_nodata_fraction(chip_array: np.ndarray, nodata_value: float) -> floa
 
     return float(nodata_mask.mean())
 
+def image_covers_bounds(image: ImageMeta, bounds: tuple) -> bool:
+    """True if `image` fully contains the (minx, miny, maxx, maxy) window."""
+    minx, miny, maxx, maxy = bounds
+    im_minx, im_miny, im_maxx, im_maxy = image.bounds
+    return im_minx <= minx and im_miny <= miny and maxx <= im_maxx and maxy <= im_maxy
+
 def find_best_img_for_chip(chip_bounds: tuple, images: list[ImageMeta]) -> Optional[ImageMeta]:
     """
     Among all loaded images, first find those that contain the geographic center of the chip region.

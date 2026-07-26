@@ -252,6 +252,25 @@ def _ask_attribute_columns(labels_gdf) -> list[str]:
     return chosen
 
 
+def _ask_source_image_column(labels_gdf) -> str | None:
+    """
+    Optionally let the user name the column that records each label's source
+    image. When set, chips are cut from that raster (keeps chips aligned to the
+    image a feature was digitized on when overlapping rasters are misregistered).
+    """
+    columns = [c for c in labels_gdf.columns if c != "geometry"]
+    if not columns:
+        return None
+    print_info("If your labels record which raster each feature was digitized "
+               "on, chips can be cut from that image (helps with overlapping / "
+               "slightly offset rasters).")
+    if not prompt_yes_no("Set a source-image column?", default=False):
+        return None
+    idx = prompt_choice("Source image column", columns, default=0)
+    print_success(f"Source image column: {columns[idx]}")
+    return columns[idx]
+
+
 def _ask_chip_config() -> tuple[ChipConfig, NegSamplingConfig]:
     print_section("Chip Settings")
     chip_size = prompt_int("Chip size (pixels)", default=512, min_val=64, max_val=2048)
@@ -557,6 +576,9 @@ def run_prepare(proj_cfg: ProjConfig, master_seed: int, step):
     # Attribute columns for the MA stage (may be empty)
     attribute_columns = _ask_attribute_columns(labels_gdf)
 
+    # Optional per-label source image (raster each feature was digitized on)
+    source_image_column = _ask_source_image_column(labels_gdf)
+
     # ── Chip Generation ──────────────────────────────────────────────────────
     step("Chip Generation")
     chip_cfg, neg_cfg = _ask_chip_config()
@@ -579,6 +601,7 @@ def run_prepare(proj_cfg: ProjConfig, master_seed: int, step):
         pos = extract_positive_chips(
             labels_gdf=labels_gdf, images_src=images_src, chip_cfg=chip_cfg,
             pos_output_dir=proj_cfg.pos_chips_dir, model_type="yolo",
+            source_image_column=source_image_column,
         )
         print_info(f"Created {len(pos)} positive chips ({_fmt_time(time.time() - t0)})")
 
@@ -649,7 +672,8 @@ def run_prepare(proj_cfg: ProjConfig, master_seed: int, step):
             chips=balanced_chips,
             classes=classes,
             attribute_names=attribute_columns,
-            features=build_feature_table(labels_gdf, attribute_columns),
+            features=build_feature_table(labels_gdf, attribute_columns,
+                                         source_image_column=source_image_column),
             configs={
                 "chip": chip_cfg, "negative_sampling": neg_cfg,
                 "split": split_cfg, "balance": bal_cfg, "augmentation": aug_cfg,
