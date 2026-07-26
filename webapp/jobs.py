@@ -101,11 +101,29 @@ def create_job(job_type: str, title: str, config: dict,
     directory.mkdir(parents=True, exist_ok=True)
     write_job(record)
 
-    log_file = open(directory / "log.txt", "w")
+    # Force UTF-8 in the child so pipeline/training output (em dashes, ellipses,
+    # box-drawing progress bars, ultralytics glyphs) never trips a Windows
+    # locale encoder and aborts the run mid-way.
+    env = dict(os.environ)
+    env["PYTHONUTF8"] = "1"
+    env["PYTHONIOENCODING"] = "utf-8"
+
+    # Isolate the job from the server's console so a job that crashes hard
+    # (e.g. a native GDAL/rasterio fault) can never take down the terminal
+    # running `python -m webapp`. On POSIX: its own session. On Windows:
+    # CREATE_NO_WINDOW detaches it from the parent console, and a new process
+    # group stops a Ctrl+C in the server from cascading into jobs.
+    if sys.platform == "win32":
+        isolation = {"creationflags": subprocess.CREATE_NO_WINDOW
+                     | subprocess.CREATE_NEW_PROCESS_GROUP}
+    else:
+        isolation = {"start_new_session": True}
+
+    log_file = open(directory / "log.txt", "w", encoding="utf-8")
     process = subprocess.Popen(
         [sys.executable, "-u", "-m", "webapp.runner", str(directory)],
         cwd=REPO_ROOT, stdout=log_file, stderr=subprocess.STDOUT,
-        start_new_session=True,          # own process group -> clean cancel
+        env=env, **isolation,
     )
     log_file.close()                     # child holds its own handle
 

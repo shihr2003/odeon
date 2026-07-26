@@ -33,6 +33,11 @@ export async function render(root) {
   const classesInput = inputs.text("classes_path", "Classes file (.txt)", "",
     { class: "field mono", placeholder: "/data/classes.txt" });
   const hints = { images: pathHint(), labels: pathHint(), classes: pathHint() };
+  const hardNegInput = inputs.text("hard_negative_path",
+    "Hard-negative points GeoJSON (optional)", "",
+    { class: "field mono", placeholder: "/data/known_false_positives.geojson" });
+  const hardNegHint = pathHint();
+  hardNegInput.after(hardNegHint);
   imagesInput.after(hints.images);
   labelsInput.after(hints.labels);
   classesInput.after(hints.classes);
@@ -41,6 +46,8 @@ export async function render(root) {
     validatePath(labelsInput, hints.labels, "file", [".geojson", ".json"]));
   classesInput.addEventListener("blur", () =>
     validatePath(classesInput, hints.classes, "file", [".txt"]));
+  hardNegInput.addEventListener("blur", () =>
+    validatePath(hardNegInput, hardNegHint, "file", [".geojson", ".json"]));
 
   // Attribute columns: detected from the labels file on demand
   const attrList = el("div", { class: "row wrap", style: "gap:10px" },
