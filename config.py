@@ -155,6 +155,7 @@ class TrainConfig:
     # F-R-CNN specifics
     frcnn_variant: str = "fasterrcnn_resnet50_fpn"
     frcnn_img_size: int = 512
+    frcnn_backbone_weights: str = ""    # optional custom backbone checkpoint (e.g. RSP/Satlas/CORONA-SSL)
     # SSD specifics
     ssd_variant: str = "ssd300_vgg16"
     ssd_img_size: int = 512

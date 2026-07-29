@@ -44,6 +44,66 @@ export async function render(root, pid) {
   od.num("num_workers", "Dataloader workers", 4, { min: 0 });
   od.check("pretrained", "Start from COCO-pretrained weights", true);
 
+  // ── Custom backbone init (Faster R-CNN only) ──────────────────────────
+  const backboneSelect = el("select", { class: "field" },
+    el("option", { value: "" }, "Default (ImageNet backbone)"));
+  const backboneList = el("div", { class: "backbone-list" });
+  const nbName = el("input", { class: "field", placeholder: "name, e.g. RSP-MillionAID", style: "flex:1" });
+  const nbPath = el("input", { class: "field mono", placeholder: "/path/to/backbone.pth", style: "flex:2" });
+
+  async function refreshBackbones(selectPath) {
+    let items = [];
+    try { items = (await api.backbones()).backbones; } catch { /* offline */ }
+    backboneSelect.replaceChildren(
+      el("option", { value: "" }, "Default (ImageNet backbone)"),
+      ...items.map((b) => el("option", {
+        value: b.path, selected: b.path === selectPath ? "" : null,
+        disabled: b.available ? null : "",
+      }, b.available ? `${b.name} (${b.arch})` : `${b.name} — file missing`)));
+    backboneList.replaceChildren(...(items.length
+      ? items.map((b) => el("div", { class: "backbone-row" },
+          el("span", { class: "dot", style: `background:${b.available ? "var(--good)" : "var(--bad)"}` }),
+          el("span", {}, b.name),
+          el("span", { class: "faint mono", style: "font-size:11px" }, b.arch),
+          el("span", { class: "spacer" }),
+          el("button", {
+            class: "del", type: "button", title: "Unregister (file left on disk)",
+            onclick: async () => {
+              try { await api.removeBackbone(b.id); refreshBackbones(); }
+              catch (err) { toast(err.message, "err"); }
+            },
+          }, "×")))
+      : [el("span", { class: "faint", style: "font-size:12px" }, "No custom backbones registered yet.")]));
+  }
+  refreshBackbones();
+
+  const backboneBlock = el("div", { class: "backbone-block" },
+    el("label", { class: "lbl" }, "Backbone init (Faster R-CNN)"),
+    backboneSelect,
+    el("p", { class: "faint", style: "font-size:11.5px;margin:4px 0 8px" },
+      "Overrides the ResNet-50 backbone with a registered checkpoint " +
+      "(Satlas · RSP/MillionAID · CORONA-SSL). FPN + head stay randomly initialised."),
+    backboneList,
+    el("form", {
+      class: "row", style: "gap:8px;margin-top:8px",
+      onsubmit: async (e) => {
+        e.preventDefault();
+        if (!nbName.value.trim() || !nbPath.value.trim()) {
+          toast("Give the backbone a name and a checkpoint path", "err"); return;
+        }
+        try {
+          const res = await api.addBackbone(nbName.value, nbPath.value);
+          nbName.value = ""; nbPath.value = "";
+          toast("Backbone registered");
+          refreshBackbones(res.backbone.path);
+        } catch (err) { toast(err.message, "err"); }
+      },
+    }, nbName, nbPath, el("button", { class: "btn ghost small", type: "submit" }, "Register")));
+  backboneBlock.style.display = typeSelect.value === "frcnn" ? "" : "none";
+  typeSelect.addEventListener("change", () => {
+    backboneBlock.style.display = typeSelect.value === "frcnn" ? "" : "none";
+  });
+
   const odLaunch = el("button", { class: "btn accent" }, "Start OD training");
   odLaunch.addEventListener("click", async () => {
     const v = od.values();
@@ -56,6 +116,9 @@ export async function render(root, pid) {
       [VARIANT_KEY[v.model_type]]: v.variant,
       [IMG_SIZE_KEY[v.model_type]]: v.img_size,
     };
+    if (v.model_type === "frcnn" && backboneSelect.value) {
+      cfg.frcnn_backbone_weights = backboneSelect.value;
+    }
     odLaunch.disabled = true;
     try {
       const job = await api.createJob("train_od",
@@ -119,6 +182,7 @@ export async function render(root, pid) {
       el("div", { class: "card form-section", style: "flex:1.3;min-width:380px" },
         el("h3", {}, "Object detection"),
         el("div", { class: "form-grid" }, od.rows),
+        backboneBlock,
         el("div", { style: "margin-top:14px" }, odLaunch)),
       el("div", { class: "card form-section", style: "flex:1;min-width:320px" },
         el("h3", {}, "Multi-attribute classifier"),

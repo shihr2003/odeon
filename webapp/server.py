@@ -15,7 +15,8 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from webapp import __version__, datasets, jobs, registry
+from webapp import __version__, backbones, datasets, jobs, registry
+from webapp.backbones import BackboneError
 from webapp.datasets import DatasetError
 from webapp.jobs import JobError
 from webapp.registry import RegistryError
@@ -61,6 +62,13 @@ class PathCheckIn(BaseModel):
     path: str
     kind: str = "dir"                    # "dir" | "file"
     extensions: Optional[list[str]] = None
+
+
+class BackboneIn(BaseModel):
+    name: str
+    path: str
+    arch: str = "resnet50"
+    notes: str = ""
 
 
 # ── Helpers ──────────────────────────────────────────────────────────────────
@@ -280,19 +288,48 @@ def get_geojson_columns(labels_path: str):
 
 @api.get("/projects/{project_id}/weights")
 def get_project_weights(project_id: str):
-    """List .pt files under the project's weights directory."""
-    prepared_dir = _prepared_dir(project_id)
-    weights_dir = prepared_dir.parent / "weights"
-    found = []
-    if weights_dir.is_dir():
+    """List trained .pt files across all of the project's per-run folders."""
+    root = _prepared_dir(project_id).parent
+    search_dirs = []
+    if (root / "runs").is_dir():
+        search_dirs += sorted((root / "runs").glob("*/weights"), reverse=True)
+    if (root / "weights").is_dir():                 # legacy single-folder layout
+        search_dirs.append(root / "weights")
+
+    found, seen = [], set()
+    for weights_dir in search_dirs:
         for path in sorted(weights_dir.rglob("*.pt")):
-            if path.stat().st_size > 0:
-                found.append({
-                    "path": str(path),
-                    "label": str(path.relative_to(weights_dir)),
-                    "kind": "ma" if path.name.startswith("ma_") else "od",
-                })
+            if path in seen or path.stat().st_size == 0:
+                continue
+            seen.add(path)
+            try:
+                label = str(path.relative_to(root))
+            except ValueError:
+                label = path.name
+            found.append({
+                "path": str(path), "label": label,
+                "kind": "ma" if path.name.startswith("ma_") else "od",
+            })
     return {"weights": found}
+
+
+# ── Backbone registry (custom Faster R-CNN backbone checkpoints) ─────────────
+
+@api.get("/backbones")
+def get_backbones():
+    return {"backbones": backbones.list_backbones()}
+
+
+@api.post("/backbones")
+def post_backbone(body: BackboneIn):
+    return {"backbone": backbones.add_backbone(body.name, body.path,
+                                               body.arch, body.notes)}
+
+
+@api.delete("/backbones/{backbone_id}")
+def delete_backbone(backbone_id: str):
+    backbones.remove_backbone(backbone_id)
+    return {"removed": backbone_id}
 
 
 # ── App assembly ─────────────────────────────────────────────────────────────
@@ -319,6 +356,10 @@ def create_app() -> FastAPI:
 
     @app.exception_handler(JobError)
     async def job_error(request: Request, exc: JobError):
+        return JSONResponse(status_code=400, content={"detail": str(exc)})
+
+    @app.exception_handler(BackboneError)
+    async def backbone_error(request: Request, exc: BackboneError):
         return JSONResponse(status_code=400, content={"detail": str(exc)})
 
     app.include_router(api)

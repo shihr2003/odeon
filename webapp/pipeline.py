@@ -12,6 +12,7 @@ Author: Casey H. Shi
 import json
 import time
 from collections import Counter
+from datetime import datetime
 from pathlib import Path
 
 from config import (
@@ -54,6 +55,33 @@ def _proj_config_for_prepared(prepared_dir: Path, name: str) -> ProjConfig:
         weights_dir=root / "weights", logs_dir=root / "logs",
         pred_dir=root / "predictions",
     )
+
+
+def _run_config(prepared_dir: Path, name: str, run_label: str) -> ProjConfig:
+    """
+    Like _proj_config_for_prepared, but weights/logs/predictions live in a
+    unique per-run folder (<root>/runs/<run_label>/) so concurrent or repeated
+    training runs on the same project never overwrite each other's outputs.
+    """
+    prepared_dir = Path(prepared_dir)
+    root = prepared_dir.parent
+    safe = "".join(c if c.isalnum() or c in "-_" else "_" for c in name) or "project"
+    run_dir = root / "runs" / run_label
+    return ProjConfig(
+        project_name=safe, output_dir=root.parent, project_dir=root,
+        input_dir=root / "input", training_dir=root / "training_data",
+        chips_dir=root / "tiles", pos_chips_dir=root / "pos",
+        neg_chips_dir=root / "neg", prepared_dir=prepared_dir,
+        weights_dir=run_dir / "weights", logs_dir=run_dir / "logs",
+        pred_dir=run_dir / "predictions",
+    )
+
+
+def _run_label(tag: str) -> str:
+    """Unique, sortable, human-readable run folder name: <timestamp>_<tag>."""
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    safe_tag = "".join(c if c.isalnum() or c in "-_" else "_" for c in tag)
+    return f"{stamp}_{safe_tag}"
 
 
 def _project_prepared_dir(project_id: str) -> Path:
@@ -203,30 +231,33 @@ def run_train_od(cfg: dict, update) -> dict:
     project = registry.get_project(cfg["project_id"])
     prepared_dir = Path(project["prepared_dir"])
     manifest = load_manifest(prepared_dir)
-    proj = _proj_config_for_prepared(prepared_dir, project["name"])
-    proj.weights_dir.mkdir(parents=True, exist_ok=True)
-    proj.logs_dir.mkdir(parents=True, exist_ok=True)
 
     known = {f for f in TrainConfig.__dataclass_fields__}
     train_cfg = TrainConfig(**{k: v for k, v in cfg.items() if k in known})
     train_cfg.random_seed = manifest.get("master_seed", 42)
 
-    # Fresh CSV per run; recorded up-front so the UI can chart it live.
-    log_csv = proj.logs_dir / ("training_log.csv")
-    if log_csv.exists():
-        log_csv.unlink()
-    update(outputs={"log_csv": str(log_csv)})
+    # Unique per-run output folder so repeated runs don't clobber each other.
+    run_label = _run_label(f"{train_cfg.model_type}_{variant_of(train_cfg)}")
+    proj = _run_config(prepared_dir, project["name"], run_label)
+    proj.weights_dir.mkdir(parents=True, exist_ok=True)
+    proj.logs_dir.mkdir(parents=True, exist_ok=True)
+
+    log_csv = proj.logs_dir / "training_log.csv"
+    update(outputs={"log_csv": str(log_csv), "run_label": run_label,
+                    "run_dir": str(proj.weights_dir.parent)})
 
     device = get_device()
+    if train_cfg.frcnn_backbone_weights:
+        print(f"Custom backbone init: {train_cfg.frcnn_backbone_weights}")
     print(f"Training {train_cfg.model_type}/{variant_of(train_cfg)} on {device} "
-          f"— {train_cfg.epochs} epochs")
+          f"— {train_cfg.epochs} epochs → runs/{run_label}")
     data_arg = (prepared_dir / "data.yaml"
                 if train_cfg.model_type in ("yolo", "rtdetr") else prepared_dir)
     t0 = time.time()
     best = train(data_arg, train_cfg, proj, device)
     print(f"Training finished in {time.time() - t0:.0f}s → {best}")
     return {"weights": str(best), "log_csv": str(log_csv),
-            "model_type": train_cfg.model_type}
+            "model_type": train_cfg.model_type, "run_label": run_label}
 
 
 def run_train_ma(cfg: dict, update) -> dict:
@@ -241,18 +272,19 @@ def run_train_ma(cfg: dict, update) -> dict:
         raise RuntimeError(
             "This dataset has no attributes to train on. Label attributes in "
             "the Attributes tab (or import an annotation CSV) first.")
-    proj = _proj_config_for_prepared(prepared_dir, project["name"])
-    proj.weights_dir.mkdir(parents=True, exist_ok=True)
-    proj.logs_dir.mkdir(parents=True, exist_ok=True)
 
     known = {f for f in MATrainConfig.__dataclass_fields__}
     ma_cfg = MATrainConfig(**{k: v for k, v in cfg.items() if k in known})
     ma_cfg.random_seed = manifest.get("master_seed", 42)
 
+    run_label = _run_label(f"ma_{ma_cfg.backbone}")
+    proj = _run_config(prepared_dir, project["name"], run_label)
+    proj.weights_dir.mkdir(parents=True, exist_ok=True)
+    proj.logs_dir.mkdir(parents=True, exist_ok=True)
+
     log_csv = proj.logs_dir / "ma_training_log.csv"
-    if log_csv.exists():
-        log_csv.unlink()
-    update(outputs={"log_csv": str(log_csv)})
+    update(outputs={"log_csv": str(log_csv), "run_label": run_label,
+                    "run_dir": str(proj.weights_dir.parent)})
 
     device = get_device()
     print(f"Training MA classifier ({ma_cfg.backbone}) on {device} — "
@@ -260,7 +292,7 @@ def run_train_ma(cfg: dict, update) -> dict:
     t0 = time.time()
     weights = train_ma_classifier(prepared_dir, ma_cfg, proj, device)
     print(f"MA training finished in {time.time() - t0:.0f}s → {weights}")
-    return {"weights": str(weights), "log_csv": str(log_csv)}
+    return {"weights": str(weights), "log_csv": str(log_csv), "run_label": run_label}
 
 
 # ═════════════════════════════════════════════════════════════════════════════
