@@ -375,7 +375,9 @@ def _positive_first_indices(ds) -> list:
 def _load_torch_detector(train_cfg: TrainConfig, num_classes: int):
     """Construct the torchvision detector selected by train_cfg.model_type."""
     if train_cfg.model_type == "frcnn":
-        return load_frcnn_model(train_cfg.frcnn_variant, num_classes, train_cfg.pretrained)
+        return load_frcnn_model(
+            train_cfg.frcnn_variant, num_classes, train_cfg.pretrained,
+            backbone_weights=getattr(train_cfg, "frcnn_backbone_weights", "") or None)
     if train_cfg.model_type == "ssd":
         return load_ssd_model(train_cfg.ssd_variant, num_classes, train_cfg.pretrained)
     raise ValueError(f"Not a torchvision detector type: '{train_cfg.model_type}'")

@@ -57,6 +57,11 @@ export const api = {
   exportFileUrl: (id, name) =>
     `api/jobs/${id}/results/file/${encodeURIComponent(name)}`,
 
+  backbones: () => request("GET", "api/backbones"),
+  addBackbone: (name, path, arch = "resnet50", notes = "") =>
+    request("POST", "api/backbones", { name, path, arch, notes }),
+  removeBackbone: (id) => request("DELETE", `api/backbones/${id}`),
+
   checkPath: (path, kind = "dir", extensions = null) =>
     request("POST", "api/check-path", { path, kind, extensions }),
   detectAttributes: (labelsPath) =>

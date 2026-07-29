@@ -373,6 +373,15 @@ table { border-collapse: collapse; }
 .path-hint.ok { color: var(--good); }
 .path-hint.bad { color: var(--bad); }
 
+.backbone-block { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
+.backbone-list { display: grid; gap: 4px; margin-top: 6px; }
+.backbone-row { display: flex; align-items: center; gap: 8px; font-size: 12.5px; padding: 3px 0; }
+.backbone-row .del {
+  border: none; background: none; color: var(--faint); cursor: pointer;
+  font-size: 15px; padding: 0 5px; border-radius: 5px;
+}
+.backbone-row .del:hover { color: var(--bad); background: var(--bad-soft); }
+
 /* ── Jobs ────────────────────────────────────────────────────────────── */
 .jobs-badge {
   display: inline-block; margin-left: 6px; padding: 0 6px;
