@@ -544,9 +544,32 @@ def train_torch_detector(prepared_dir: Path,
                       f"for {train_cfg.patience} epochs)")
                 break
 
-    # Reload best weights for the final diagnostics.
+    # Reload best weights for the final evaluation + diagnostics.
     if best_dst.exists():
         model.load_state_dict(torch.load(best_dst, map_location=device)["state_dict"])
+
+    # Final evaluation on the held-out TEST split, using the best weights.
+    test_metrics = {}
+    test_json = prepared_dir / "test" / "annotations.json"
+    if test_json.exists():
+        try:
+            test_ds = CocoDetection(prepared_dir / "test" / "images", test_json)
+            if len(test_ds) > 0:
+                import contextlib, io
+                from pycocotools.coco import COCO
+                with contextlib.redirect_stdout(io.StringIO()):
+                    test_gt = COCO(str(test_json))
+                tm = _evaluate_coco(model, test_ds, test_gt, device,
+                                    iou_threshold=train_cfg.iou_threshold)
+                test_metrics = {"test/mAP50": tm["val/mAP50"],
+                                "test/mAP50-95": tm["val/mAP50-95"],
+                                "test/precision": tm["val/precision"],
+                                "test/recall": tm["val/recall"]}
+                print(f"  TEST (best weights): mAP50={tm['val/mAP50']:.4f}  "
+                      f"mAP50-95={tm['val/mAP50-95']:.4f}  "
+                      f"P={tm['val/precision']:.4f}  R={tm['val/recall']:.4f}")
+        except Exception as e:
+            print(f"  [warn] test-set evaluation failed: {e}")
 
     # Post-training diagnostics (don't let a plotting error abort training).
     try:
@@ -564,6 +587,7 @@ def train_torch_detector(prepared_dir: Path,
         print(f"  [warn] diagnostics failed: {e}")
 
     summary_extra = {"best_val_mAP50": best_score} if val_ds is not None else {}
+    summary_extra.update(test_metrics)
     save_training_summary(None, train_cfg, proj_cfg, extra=summary_extra)
     print(f"Training complete. Best weights: {best_dst}  (best val/mAP50={best_score:.4f})"
           if val_ds is not None else
