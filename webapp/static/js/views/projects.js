@@ -44,7 +44,7 @@ function projectCard(entry, reload) {
 }
 
 function addForm(reload) {
-  const nameField = el("input", { class: "field", placeholder: "e.g. Upper Khabur Survey" });
+  const nameField = el("input", { class: "field", placeholder: "e.g. My_Survey_20260701" });
   const dirField = el("input", { class: "field mono", placeholder: "/path/to/output/MyProject/prepared" });
   return el("div", { class: "card" },
     el("h3", { style: "font-size:17px;margin-bottom:4px" }, "Add a project"),

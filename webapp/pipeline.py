@@ -249,6 +249,8 @@ def run_train_od(cfg: dict, update) -> dict:
     device = get_device()
     if train_cfg.frcnn_backbone_weights:
         print(f"Custom backbone init: {train_cfg.frcnn_backbone_weights}")
+    if train_cfg.resume_checkpoint:
+        print(f"Warm-start from checkpoint: {train_cfg.resume_checkpoint}")
     print(f"Training {train_cfg.model_type}/{variant_of(train_cfg)} on {device} "
           f"— {train_cfg.epochs} epochs → runs/{run_label}")
     data_arg = (prepared_dir / "data.yaml"
@@ -287,6 +289,8 @@ def run_train_ma(cfg: dict, update) -> dict:
                     "run_dir": str(proj.weights_dir.parent)})
 
     device = get_device()
+    if ma_cfg.resume_checkpoint:
+        print(f"Warm-start from checkpoint: {ma_cfg.resume_checkpoint}")
     print(f"Training MA classifier ({ma_cfg.backbone}) on {device} — "
           f"attributes: {', '.join(manifest['attributes'])}")
     t0 = time.time()

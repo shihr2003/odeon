@@ -23,16 +23,26 @@ def get_available_variants() -> List[str]:
     return list(YOLO_VARIANTS.keys())
 
 
-def load_yolo_model(variant: str, pretrained: bool = True) -> YOLO:
+def load_yolo_model(variant: str, pretrained: bool = True,
+                    checkpoint: str = None) -> YOLO:
     """
     Loads an Ultralytics YOLO model by variant string (e.g., "yolo11m").
-    If pretrained is True, downloads COCO weights; otherwise loads architecture only.
+    If `checkpoint` is given, the model is warm-started from that .pt file
+    (its architecture + weights) to continue a failed/interrupted run, ignoring
+    the variant defaults. Otherwise, if pretrained is True, downloads COCO
+    weights; else loads architecture only.
     """
     if variant not in YOLO_VARIANTS:
         raise ValueError(
             f"Unknown YOLO variant '{variant}'. "
             f"Available: {get_available_variants()}"
         )
+
+    if checkpoint:
+        ckpt = Path(checkpoint).expanduser()
+        if not ckpt.is_file():
+            raise FileNotFoundError(f"Resume checkpoint not found: {ckpt}")
+        return YOLO(str(ckpt))
 
     base = YOLO_VARIANTS[variant]
     model_string = f"{base}.pt" if pretrained else f"{base}.yaml"

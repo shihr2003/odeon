@@ -462,6 +462,8 @@ def _ask_train_config() -> TrainConfig:
     train_kwargs["dropout"] = prompt_float("Dropout", default=0.0, min_val=0.0, max_val=1.0)
     train_kwargs["num_workers"] = prompt_int("Dataloader workers", default=4, min_val=0)
     train_kwargs["random_seed"] = 42                # This default value can be overwritten by the master seed
+    train_kwargs["resume_checkpoint"] = prompt_str(
+        "Warm-start from checkpoint (.pt path, blank = start fresh)", default="")
 
     return TrainConfig(**train_kwargs)
 
@@ -486,6 +488,8 @@ def _ask_ma_train_config() -> MATrainConfig:
     patience = prompt_int("Early stopping patience", default=10, min_val=1)
     weight_decay = prompt_float("Weight decay", default=0.0, min_val=0.0)
     num_workers = prompt_int("Dataloader workers", default=4, min_val=0)
+    resume_checkpoint = prompt_str(
+        "Warm-start from checkpoint (.pt path, blank = start fresh)", default="")
 
     return MATrainConfig(
         backbone=backbones[bi],
@@ -500,6 +504,7 @@ def _ask_ma_train_config() -> MATrainConfig:
         patience=patience,
         num_workers=num_workers,
         pretrained=pretrained,
+        resume_checkpoint=resume_checkpoint,
     )
 
 
@@ -738,6 +743,8 @@ def run_od_training(proj_cfg: ProjConfig, prepared_dir: Path, manifest: dict,
         "Optimizer": train_cfg.optimizer,
         "Patience": str(train_cfg.patience),
         "IoU threshold": str(train_cfg.iou_threshold),
+        **({"Warm-start from": train_cfg.resume_checkpoint}
+           if train_cfg.resume_checkpoint else {}),
     })
     if not proceed:
         train_cfg = _ask_train_config()
@@ -776,6 +783,8 @@ def _train_ma_from_prepared(proj_cfg: ProjConfig, prepared_dir: Path,
         "Batch size": str(ma_cfg.batch_size),
         "Learning rate": str(ma_cfg.learning_rate),
         "Optimizer": ma_cfg.optimizer,
+        **({"Warm-start from": ma_cfg.resume_checkpoint}
+           if ma_cfg.resume_checkpoint else {}),
     })
     if not proceed:
         ma_cfg = _ask_ma_train_config()

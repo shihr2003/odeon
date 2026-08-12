@@ -43,6 +43,8 @@ export async function render(root, pid) {
   od.num("dropout", "Dropout", 0, { min: 0, max: 1, step: 0.05 });
   od.num("num_workers", "Dataloader workers", 4, { min: 0 });
   od.check("pretrained", "Start from COCO-pretrained weights", true);
+  od.text("resume_checkpoint", "Warm-start from checkpoint (.pt path)", "",
+    { placeholder: "blank to start fresh — continues a failed/interrupted run", class: "field mono" });
 
   // ── Custom backbone init (Faster R-CNN only) ──────────────────────────
   const backboneSelect = el("select", { class: "field" },
@@ -119,6 +121,7 @@ export async function render(root, pid) {
     if (v.model_type === "frcnn" && backboneSelect.value) {
       cfg.frcnn_backbone_weights = backboneSelect.value;
     }
+    if (v.resume_checkpoint) cfg.resume_checkpoint = v.resume_checkpoint;
     odLaunch.disabled = true;
     try {
       const job = await api.createJob("train_od",
@@ -142,6 +145,8 @@ export async function render(root, pid) {
   ma.num("num_workers", "Dataloader workers", 4, { min: 0 });
   ma.check("pretrained", "Start from ImageNet weights", true);
   ma.check("use_augmented_chips", "Also train on augmented chips", true);
+  ma.text("resume_checkpoint", "Warm-start from checkpoint (.pt path)", "",
+    { placeholder: "blank to start fresh — continues a failed/interrupted run", class: "field mono" });
 
   const maLaunch = el("button", { class: "btn accent" }, "Start MA training");
   const hasAttrs = summary.attributes.length > 0;
