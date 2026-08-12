@@ -22,11 +22,10 @@ export async function render(root) {
       el("div", { class: "tagline" },
         "Object Detection on Earth Observation for aNtiquity"),
       el("p", { class: "lead" },
-        "A one-stop workbench for finding archaeological features in " +
-        "satellite and aerial imagery: prepare training chips from your " +
-        "rasters, refine bounding boxes, label feature attributes, train " +
-        "detection and attribute models, and explore detection results — " +
-        "all in your browser, all saved into ordinary project folders."),
+        "A one-stop workbench for archaeological computer-vision problems, " +
+        "including preparation of training chips from your " +
+        "rasters, bounding boxes, feature attributes, training " +
+        "detection and attribute models, and visualizing detection results"),
       el("div", { class: "cta" },
         el("a", { class: "btn accent", href: "#/projects" }, "Open your projects"),
         el("a", { class: "btn ghost", href: "#/prepare" }, "Prepare a dataset")),

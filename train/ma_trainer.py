@@ -22,7 +22,7 @@ from utils.device import is_gpu_device
 from models.ma_classifier import load_ma_model
 from data.attributes import FeatureCropDataset
 from data.manifest import load_manifest
-from train.trainer import _build_optimizer, log_epoch_metrics
+from train.trainer import _build_optimizer, log_epoch_metrics, warm_start_from_checkpoint
 from train.torch_metrics import plot_training_curves
 
 # Metric columns logged by the MA trainer.
@@ -135,6 +135,8 @@ def train_ma_classifier(prepared_dir: Path,
                                 num_workers=ma_cfg.num_workers, pin_memory=pin)
 
     model = load_ma_model(ma_cfg.backbone, len(attribute_names), ma_cfg.pretrained)
+    if ma_cfg.resume_checkpoint:
+        warm_start_from_checkpoint(model, ma_cfg.resume_checkpoint)
     model.to(device)
     optimizer = _build_optimizer([p for p in model.parameters() if p.requires_grad], ma_cfg)
 
@@ -218,6 +220,7 @@ def train_ma_classifier(prepared_dir: Path,
         "batch_size": ma_cfg.batch_size,
         "learning_rate": ma_cfg.learning_rate,
         "optimizer": ma_cfg.optimizer,
+        "resume_checkpoint": ma_cfg.resume_checkpoint or None,
         "crop_margin": ma_cfg.crop_margin,
         "use_augmented_chips": ma_cfg.use_augmented_chips,
         "n_train_crops": len(train_ds),

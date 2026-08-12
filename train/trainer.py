@@ -90,6 +90,7 @@ def save_training_summary(results, train_cfg: TrainConfig, proj_cfg: ProjConfig,
         "batch_size": train_cfg.batch_size,
         "learning_rate": train_cfg.learning_rate,
         "optimizer": train_cfg.optimizer,
+        "resume_checkpoint": train_cfg.resume_checkpoint or None,
         "best_mAP50": results_dict.get("metrics/mAP50(B)", None),
         "best_mAP50-95": results_dict.get("metrics/mAP50-95(B)", None),
         "best_precision": results_dict.get("metrics/precision(B)", None),
@@ -106,6 +107,54 @@ def save_training_summary(results, train_cfg: TrainConfig, proj_cfg: ProjConfig,
         json.dump(summary, f, indent=2)
 
     return summary_path
+
+
+# Warm-start from a previous checkpoint
+
+def _checkpoint_state_dict(checkpoint) -> dict:
+    """Pull a model state_dict out of an ODEON bundle or a raw checkpoint."""
+    if not isinstance(checkpoint, dict):
+        return {}
+    for key in ("state_dict", "model_state", "model"):
+        inner = checkpoint.get(key)
+        if isinstance(inner, dict):
+            return inner
+    return checkpoint                       # assume it's already a bare state_dict
+
+
+def warm_start_from_checkpoint(model, ckpt_path, map_location="cpu") -> tuple[int, int]:
+    """
+    Warm-start `model` from a previous checkpoint: copy over every tensor that
+    matches by name AND shape, then return (loaded, total). Only the model
+    weights are restored — the optimizer, epoch counter and LR schedule start
+    fresh — so a failed/interrupted run can be continued from just its saved
+    weights (best.pt / ma_best.pt), no training-state bundle required. Tensors
+    that don't match (e.g. a differently sized head from another class count)
+    are skipped rather than erroring.
+    """
+    ckpt_file = Path(ckpt_path).expanduser()
+    if not ckpt_file.is_file():
+        raise FileNotFoundError(f"Resume checkpoint not found: {ckpt_file}")
+    try:                                    # prefer the safe (tensors-only) path
+        checkpoint = torch.load(str(ckpt_file), map_location=map_location, weights_only=True)
+    except Exception:                       # our bundles pickle metadata alongside tensors
+        checkpoint = torch.load(str(ckpt_file), map_location=map_location, weights_only=False)
+
+    state = _checkpoint_state_dict(checkpoint)
+    target = model.state_dict()
+    matched = {k: v for k, v in state.items()
+               if k in target and hasattr(v, "shape") and target[k].shape == v.shape}
+    model.load_state_dict(matched, strict=False)
+
+    loaded, total = len(matched), len(target)
+    print(f"  warm-start: loaded {loaded}/{total} tensors from {ckpt_file.name}")
+    if loaded == 0:
+        print("           [warn] no tensors matched — is this a checkpoint for the "
+              "same model/variant?")
+    elif loaded < total:
+        print(f"           ({total - loaded} kept at init — e.g. a resized head or a "
+              "partial/backbone-only checkpoint)")
+    return loaded, total
 
 
 # YOLO training
@@ -126,8 +175,10 @@ def train_yolo(data_yaml: Path,
     if torch.cuda.is_available():
         torch.cuda.manual_seed_all(train_cfg.random_seed)
 
-    pretrained_setting = train_cfg.pretrained
-    model = load_yolo_model(train_cfg.yolo_variant, pretrained_setting)
+    resume_ckpt = train_cfg.resume_checkpoint or None
+    if resume_ckpt:
+        print(f"  warm-start from checkpoint: {resume_ckpt}")
+    model = load_yolo_model(train_cfg.yolo_variant, train_cfg.pretrained, checkpoint=resume_ckpt)
 
     # Register per-epoch CSV logging callback
     log_path = proj_cfg.logs_dir / "training_log.csv"
@@ -190,8 +241,10 @@ def train_rtdetr(data_yaml: Path,
     if torch.cuda.is_available():
         torch.cuda.manual_seed_all(train_cfg.random_seed)
 
-    pretrained_setting = train_cfg.pretrained
-    model = load_rtdetr_model(train_cfg.rtdetr_variant, pretrained_setting)
+    resume_ckpt = train_cfg.resume_checkpoint or None
+    if resume_ckpt:
+        print(f"  warm-start from checkpoint: {resume_ckpt}")
+    model = load_rtdetr_model(train_cfg.rtdetr_variant, train_cfg.pretrained, checkpoint=resume_ckpt)
 
     # Register per-epoch CSV logging callback
     log_path = proj_cfg.logs_dir / "training_log.csv"
@@ -416,6 +469,8 @@ def train_torch_detector(prepared_dir: Path,
     num_classes = len(categories) + 1                        # + background
 
     model = _load_torch_detector(train_cfg, num_classes)
+    if train_cfg.resume_checkpoint:
+        warm_start_from_checkpoint(model, train_cfg.resume_checkpoint)
     model.to(device)
 
     # Datasets / loaders. drop_last (when we can afford it) protects models

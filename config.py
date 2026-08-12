@@ -145,6 +145,9 @@ class TrainConfig:
     num_workers: int = 4
     pin_memory: bool = True
     random_seed: int = 42
+    # warm-start: load model weights from this checkpoint (.pt), then train with a
+    # fresh optimizer/epoch counter. Useful for continuing a failed/interrupted run.
+    resume_checkpoint: str = ""
     # YOLO specifics
     yolo_variant: str = "yolo11m"
     yolo_img_size: int = 512
@@ -188,6 +191,8 @@ class MATrainConfig:
     num_workers: int = 4
     pretrained: bool = True             # start from ImageNet weights
     random_seed: int = 42
+    # warm-start: load classifier weights from this checkpoint (.pt); fresh optimizer/epoch
+    resume_checkpoint: str = ""
 
 @dataclass
 class MAInferenceConfig:
