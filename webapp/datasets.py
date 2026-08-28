@@ -209,6 +209,25 @@ def _clamped_bbox(bbox: list) -> list[float]:
             round(x1 - x0, 6), round(y1 - y0, 6)]
 
 
+def _clamped_polygon(coords) -> list[float] | None:
+    """
+    Clean an incoming flat normalized polygon [x1, y1, ...]: require an even
+    length and >= 3 vertices, clamp every coord to [0, 1]. Returns None to drop
+    the ring (the box then keeps just its bbox).
+    """
+    if not coords or len(coords) < 6 or len(coords) % 2 != 0:
+        return None
+    return [round(max(0.0, min(1.0, float(v))), 6) for v in coords]
+
+
+def _bbox_from_polygon(coords: list[float]) -> list[float]:
+    """Normalized (xc, yc, w, h) enclosing a flat normalized polygon ring."""
+    xs, ys = coords[0::2], coords[1::2]
+    x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
+    return [round((x0 + x1) / 2, 6), round((y0 + y1) / 2, 6),
+            round(x1 - x0, 6), round(y1 - y0, 6)]
+
+
 def save_boxes(prepared_dir: Path, chip_id: str, boxes: list[dict]) -> dict:
     """
     Persist an edited box list for one chip: YOLO label file, manifest record
@@ -231,11 +250,23 @@ def save_boxes(prepared_dir: Path, chip_id: str, boxes: list[dict]) -> dict:
         class_id = int(box.get("class_id", -1))
         if class_id not in valid_ids:
             raise DatasetError(f"Unknown class_id: {class_id}")
-        cleaned.append({
+        # A polygon (when present) is the richer geometry; derive the bbox from it
+        # so the canonical bbox always encloses the ring. Bbox stays in the .txt.
+        polygon = _clamped_polygon(box.get("polygon"))
+        if polygon is not None:
+            bbox = _bbox_from_polygon(polygon)
+            if bbox[2] < 1e-4 or bbox[3] < 1e-4:
+                raise DatasetError("Polygon collapsed to zero size after clamping.")
+        else:
+            bbox = _clamped_bbox(box.get("bbox", []))
+        entry = {
             "feature_id": int(box.get("feature_id", -1)),
             "class_id": class_id,
-            "bbox": _clamped_bbox(box.get("bbox", [])),
-        })
+            "bbox": bbox,
+        }
+        if polygon is not None:
+            entry["polygon"] = polygon
+        cleaned.append(entry)
 
     label_path = (prepared_dir / record["split"] / "labels" / f"{chip_id}.txt")
     label_path.parent.mkdir(parents=True, exist_ok=True)
@@ -246,13 +277,20 @@ def save_boxes(prepared_dir: Path, chip_id: str, boxes: list[dict]) -> dict:
     record["boxes"] = cleaned
     record["kind"] = "pos" if cleaned else "neg"
     save(prepared_dir, manifest)
-    _sync_coco(prepared_dir, record["split"], chip_id, cleaned)
+    save_polygons = bool(
+        manifest.get("configs", {}).get("chip", {}).get("save_polygons"))
+    _sync_coco(prepared_dir, record["split"], chip_id, cleaned, save_polygons)
     return {"chip_id": chip_id, "n_boxes": len(cleaned), "kind": record["kind"]}
 
 
 def _sync_coco(prepared_dir: Path, split: str, chip_id: str,
-               boxes: list[dict]) -> None:
-    """Rewrite one image's annotations inside the split's COCO file, if any."""
+               boxes: list[dict], save_polygons: bool = False) -> None:
+    """
+    Rewrite one image's annotations inside the split's COCO file, if any.
+    When the dataset was prepared with polygons, each annotation also gets a
+    `segmentation` — the box's real ring, or the bbox rectangle as a fallback —
+    mirroring data.coco.yolo_to_coco so the two stay consistent after edits.
+    """
     coco_path = Path(prepared_dir) / split / "annotations.json"
     if not coco_path.exists():
         return
@@ -271,16 +309,27 @@ def _sync_coco(prepared_dir: Path, split: str, chip_id: str,
     for box in boxes:
         xc, yc, w, h = box["bbox"]
         pw, ph = w * width, h * height
-        kept.append({
+        x0, y0 = round(xc * width - pw / 2, 2), round(yc * height - ph / 2, 2)
+        annotation = {
             "id": next_id,
             "image_id": image_entry["id"],
             "category_id": box["class_id"] + 1,     # 0 = background in COCO
-            "bbox": [round(xc * width - pw / 2, 2),
-                     round(yc * height - ph / 2, 2),
-                     round(pw, 2), round(ph, 2)],
+            "bbox": [x0, y0, round(pw, 2), round(ph, 2)],
             "area": round(pw * ph, 2),
             "iscrowd": 0,
-        })
+        }
+        polygon = box.get("polygon")
+        if polygon:                                 # normalized -> absolute pixels
+            ring = []
+            for k in range(0, len(polygon) - 1, 2):
+                ring.append(round(polygon[k] * width, 2))
+                ring.append(round(polygon[k + 1] * height, 2))
+            annotation["segmentation"] = [ring]
+        elif save_polygons:                         # keep every instance masked
+            annotation["segmentation"] = [
+                [x0, y0, round(x0 + pw, 2), y0,
+                 round(x0 + pw, 2), round(y0 + ph, 2), x0, round(y0 + ph, 2)]]
+        kept.append(annotation)
         next_id += 1
     coco["annotations"] = kept
 

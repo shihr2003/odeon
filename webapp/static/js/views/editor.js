@@ -2,6 +2,12 @@
 // Select / move / resize / draw / delete boxes, assign classes, zoom & pan,
 // undo/redo. Saving persists to the YOLO label file, the dataset manifest
 // and the COCO annotations via the API.
+//
+// Chips prepared with polygons (ChipConfig.save_polygons) carry an optional
+// per-box `polygon` (normalized [x1, y1, ...] ring). Such boxes render as their
+// outline and support vertex editing — drag a vertex to reshape, Alt+click a
+// vertex to delete one (min 3). The bbox is kept in sync as the ring's extent.
+// There is no freehand polygon-draw tool: new annotations are boxes.
 
 import { api } from "../api.js";
 import { el, toast, classColor } from "../ui.js";
@@ -19,7 +25,9 @@ export async function render(root, pid, rawChipId) {
   const classNames = Object.fromEntries(classes.map((c) => [c.class_id, c.class_name]));
 
   // ── State ──────────────────────────────────────────────────────────────
-  let boxes = chip.boxes.map((b) => ({ ...b, bbox: [...b.bbox] }));
+  let boxes = chip.boxes.map((b) => ({
+    ...b, bbox: [...b.bbox], polygon: b.polygon ? [...b.polygon] : null,
+  }));
   let baseline = JSON.stringify(boxes);
   let selected = -1;
   let tool = "select";                    // select | draw | pan
@@ -95,7 +103,8 @@ export async function render(root, pid, rawChipId) {
     el("div", { class: "side-section", style: "flex:1" }, el("h4", {}, "Boxes"), boxList),
     el("div", { class: "side-section faint", style: "font-size:11.5px;border-bottom:none" },
       "B draw · V select · Del remove · 1-9 class · arrows nudge · " +
-      "wheel zoom · space pan · Ctrl+Z undo · Ctrl+S save"));
+      "wheel zoom · space pan · Ctrl+Z undo · Ctrl+S save · " +
+      "drag polygon vertices · Alt+click a vertex to delete it"));
 
   root.append(el("div", { class: "editor" },
     el("div", { class: "canvas-side" },
@@ -132,6 +141,24 @@ export async function render(root, pid, rawChipId) {
     const [xc, yc, w, h] = b.bbox;
     return [(xc - w / 2) * img.width, (yc - h / 2) * img.height,
             w * img.width, h * img.height];
+  };
+
+  // Polygon helpers — present only on boxes from polygon-prepared datasets.
+  const hasPoly = (b) => Array.isArray(b?.polygon) && b.polygon.length >= 6;
+  const polyPointsScreen = (b) => {                 // [[sx, sy], ...] per vertex
+    const pts = [];
+    for (let k = 0; k < b.polygon.length; k += 2)
+      pts.push([b.polygon[k] * img.width * view.scale + view.tx,
+                b.polygon[k + 1] * img.height * view.scale + view.ty]);
+    return pts;
+  };
+  const bboxFromPolygon = (poly) => {               // -> normalized [xc, yc, w, h]
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (let k = 0; k < poly.length; k += 2) {
+      x0 = Math.min(x0, poly[k]); x1 = Math.max(x1, poly[k]);
+      y0 = Math.min(y0, poly[k + 1]); y1 = Math.max(y1, poly[k + 1]);
+    }
+    return [(x0 + x1) / 2, (y0 + y1) / 2, x1 - x0, y1 - y0];
   };
 
   function fitView() {
@@ -178,31 +205,48 @@ export async function render(root, pid, rawChipId) {
     ctx.restore();
 
     boxes.forEach((b, i) => {
-      const [x, y, w, h] = boxRectPx(b);
-      const sx = x * view.scale + view.tx, sy = y * view.scale + view.ty;
-      const sw = w * view.scale, sh = h * view.scale;
       const color = classColor(b.class_id);
       ctx.lineWidth = i === selected ? 2.5 : 1.75;
       ctx.strokeStyle = color;
-      if (i === selected) { ctx.fillStyle = color + "26"; ctx.fillRect(sx, sy, sw, sh); }
-      ctx.strokeRect(sx, sy, sw, sh);
+      let tagX, tagY;                                 // class-tag anchor (screen)
+
+      if (hasPoly(b)) {                               // polygon outline
+        const pts = polyPointsScreen(b);
+        ctx.beginPath();
+        pts.forEach(([px, py], k) => (k ? ctx.lineTo(px, py) : ctx.moveTo(px, py)));
+        ctx.closePath();
+        if (i === selected) { ctx.fillStyle = color + "26"; ctx.fill(); }
+        ctx.stroke();
+        tagX = Math.min(...pts.map((p) => p[0]));
+        tagY = Math.min(...pts.map((p) => p[1]));
+      } else {                                        // bounding box
+        const [x, y, w, h] = boxRectPx(b);
+        const sx = x * view.scale + view.tx, sy = y * view.scale + view.ty;
+        const sw = w * view.scale, sh = h * view.scale;
+        if (i === selected) { ctx.fillStyle = color + "26"; ctx.fillRect(sx, sy, sw, sh); }
+        ctx.strokeRect(sx, sy, sw, sh);
+        tagX = sx; tagY = sy;
+      }
 
       // class tag
       const label = classNames[b.class_id] ?? b.class_id;
       ctx.font = "11px -apple-system, 'Segoe UI', sans-serif";
       const tw = ctx.measureText(label).width + 10;
-      const ty = sy > 18 ? sy - 17 : sy + 2;
+      const ty = tagY > 18 ? tagY - 17 : tagY + 2;
       ctx.fillStyle = color;
-      ctx.fillRect(sx - 1, ty, tw, 15);
+      ctx.fillRect(tagX - 1, ty, tw, 15);
       ctx.fillStyle = "#fff";
-      ctx.fillText(label, sx + 4, ty + 11);
+      ctx.fillText(label, tagX + 4, ty + 11);
     });
 
     if (selected >= 0 && boxes[selected] && !readOnly) {
+      const b = boxes[selected];
       ctx.fillStyle = "#fff";
-      ctx.strokeStyle = classColor(boxes[selected].class_id);
+      ctx.strokeStyle = classColor(b.class_id);
       ctx.lineWidth = 1.5;
-      for (const [hx, hy] of Object.values(handlePoints(boxes[selected]))) {
+      const handles = hasPoly(b)                     // vertices vs 8 bbox handles
+        ? polyPointsScreen(b) : Object.values(handlePoints(b));
+      for (const [hx, hy] of handles) {
         ctx.fillRect(hx - HANDLE_PX / 2, hy - HANDLE_PX / 2, HANDLE_PX, HANDLE_PX);
         ctx.strokeRect(hx - HANDLE_PX / 2, hy - HANDLE_PX / 2, HANDLE_PX, HANDLE_PX);
       }
@@ -252,6 +296,15 @@ export async function render(root, pid, rawChipId) {
     pushUndo();
     boxes.splice(i, 1);
     selected = -1;
+    afterMutation();
+  }
+
+  function deleteVertex(boxIdx, vi) {
+    const b = boxes[boxIdx];
+    if (readOnly || !hasPoly(b) || b.polygon.length <= 6) return;   // keep >= 3 verts
+    pushUndo();
+    b.polygon.splice(vi * 2, 2);
+    b.bbox = bboxFromPolygon(b.polygon);
     afterMutation();
   }
 
@@ -318,6 +371,8 @@ export async function render(root, pid, rawChipId) {
         select,
         el("span", { class: "faint", style: "font-size:11px" },
           b.feature_id >= 0 ? `#${b.feature_id}` : "new"),
+        b.polygon ? el("span", { class: "badge",
+          style: "font-size:10px;padding:0 5px", title: "irregular polygon" }, "poly") : null,
         readOnly ? null : el("button", {
           class: "del", title: "Delete box",
           onclick: (e) => { e.stopPropagation(); deleteBox(i); },
@@ -328,9 +383,18 @@ export async function render(root, pid, rawChipId) {
   // ── Hit testing ────────────────────────────────────────────────────────
   function hitHandle(sx, sy) {
     if (selected < 0 || !boxes[selected]) return null;
+    if (hasPoly(boxes[selected])) return null;      // polygon boxes edit via vertices
     for (const [name, [hx, hy]] of Object.entries(handlePoints(boxes[selected])))
       if (Math.abs(sx - hx) <= HIT_PX && Math.abs(sy - hy) <= HIT_PX) return name;
     return null;
+  }
+  function hitVertex(sx, sy) {
+    if (selected < 0 || !hasPoly(boxes[selected])) return -1;
+    const pts = polyPointsScreen(boxes[selected]);
+    for (let vi = 0; vi < pts.length; vi++)
+      if (Math.abs(sx - pts[vi][0]) <= HIT_PX && Math.abs(sy - pts[vi][1]) <= HIT_PX)
+        return vi;
+    return -1;
   }
   function hitBox(sx, sy) {
     const [ix, iy] = toImage(sx, sy);
@@ -349,6 +413,17 @@ export async function render(root, pid, rawChipId) {
 
     if (panning) { drag = { mode: "pan", last: [sx, sy] }; canvas.style.cursor = "grabbing"; return; }
     if (e.button !== 0) return;
+
+    // Polygon vertex editing on the selected box (select tool). Alt+click deletes.
+    if (tool === "select" && !readOnly && hasPoly(boxes[selected])) {
+      const vi = hitVertex(sx, sy);
+      if (vi >= 0) {
+        if (e.altKey) { deleteVertex(selected, vi); return; }
+        pushUndo();
+        drag = { mode: "vertex", vi, moved: false };
+        return;
+      }
+    }
 
     if (tool === "draw" && !readOnly) {
       const start = toImage(sx, sy);
@@ -392,11 +467,15 @@ export async function render(root, pid, rawChipId) {
 
     if (!drag) {          // hover cursors
       if (tool === "select") {
-        const handle = readOnly ? null : hitHandle(sx, sy);
-        canvas.style.cursor = handle
-          ? { nw: "nwse-resize", se: "nwse-resize", ne: "nesw-resize", sw_: "nesw-resize",
-              n: "ns-resize", s: "ns-resize", e: "ew-resize", w: "ew-resize" }[handle]
-          : hitBox(sx, sy) >= 0 ? "move" : "default";
+        if (!readOnly && hitVertex(sx, sy) >= 0) {
+          canvas.style.cursor = "crosshair";        // over a polygon vertex
+        } else {
+          const handle = readOnly ? null : hitHandle(sx, sy);
+          canvas.style.cursor = handle
+            ? { nw: "nwse-resize", se: "nwse-resize", ne: "nesw-resize", sw_: "nesw-resize",
+                n: "ns-resize", s: "ns-resize", e: "ew-resize", w: "ew-resize" }[handle]
+            : hitBox(sx, sy) >= 0 ? "move" : "default";
+        }
       }
       return;
     }
@@ -411,12 +490,28 @@ export async function render(root, pid, rawChipId) {
       draw();
     } else if (drag.mode === "move") {
       const b = boxes[selected];
-      const [, , w, h] = boxRectPx(b);
+      const [bx, by, w, h] = boxRectPx(b);
       const [ix, iy] = toImage(sx, sy);
-      const x = Math.max(0, Math.min(img.width - w, ix - drag.offset[0]));
-      const y = Math.max(0, Math.min(img.height - h, iy - drag.offset[1]));
-      b.bbox = [(x + w / 2) / img.width, (y + h / 2) / img.height,
-                w / img.width, h / img.height];
+      const nx = Math.max(0, Math.min(img.width - w, ix - drag.offset[0]));
+      const ny = Math.max(0, Math.min(img.height - h, iy - drag.offset[1]));
+      if (hasPoly(b)) {                             // shift every vertex by the same delta
+        const dxN = (nx - bx) / img.width, dyN = (ny - by) / img.height;
+        for (let k = 0; k < b.polygon.length; k += 2) {
+          b.polygon[k] += dxN; b.polygon[k + 1] += dyN;
+        }
+        b.bbox = bboxFromPolygon(b.polygon);
+      } else {
+        b.bbox = [(nx + w / 2) / img.width, (ny + h / 2) / img.height,
+                  w / img.width, h / img.height];
+      }
+      drag.moved = true;
+      draw();
+    } else if (drag.mode === "vertex") {
+      const b = boxes[selected];
+      const [ix, iy] = toImage(sx, sy);
+      b.polygon[drag.vi * 2] = Math.max(0, Math.min(img.width, ix)) / img.width;
+      b.polygon[drag.vi * 2 + 1] = Math.max(0, Math.min(img.height, iy)) / img.height;
+      b.bbox = bboxFromPolygon(b.polygon);
       drag.moved = true;
       draw();
     } else if (drag.mode === "resize") {
@@ -453,8 +548,8 @@ export async function render(root, pid, rawChipId) {
         selected = boxes.length - 1;
         renderBoxList();
       }
-    } else if (drag.mode === "move" && !drag.moved) {
-      undoStack.pop();          // plain click on a box: no actual change
+    } else if ((drag.mode === "move" || drag.mode === "vertex") && !drag.moved) {
+      undoStack.pop();          // plain click on a box/vertex: no actual change
     }
     drag = null;
     if (tool === "pan") canvas.style.cursor = "grab";
@@ -495,13 +590,19 @@ export async function render(root, pid, rawChipId) {
       e.preventDefault();
       pushUndo();
       const step = (e.shiftKey ? 10 : 1);
-      const b = boxes[selected].bbox;
-      if (e.key === "ArrowLeft") b[0] -= step / img.width;
-      if (e.key === "ArrowRight") b[0] += step / img.width;
-      if (e.key === "ArrowUp") b[1] -= step / img.height;
-      if (e.key === "ArrowDown") b[1] += step / img.height;
-      b[0] = Math.max(b[2] / 2, Math.min(1 - b[2] / 2, b[0]));
-      b[1] = Math.max(b[3] / 2, Math.min(1 - b[3] / 2, b[1]));
+      const box = boxes[selected];
+      const dx = (e.key === "ArrowLeft" ? -step : e.key === "ArrowRight" ? step : 0) / img.width;
+      const dy = (e.key === "ArrowUp" ? -step : e.key === "ArrowDown" ? step : 0) / img.height;
+      if (hasPoly(box)) {                            // nudge the whole ring
+        for (let k = 0; k < box.polygon.length; k += 2) {
+          box.polygon[k] += dx; box.polygon[k + 1] += dy;
+        }
+        box.bbox = bboxFromPolygon(box.polygon);
+      } else {
+        const b = box.bbox;
+        b[0] = Math.max(b[2] / 2, Math.min(1 - b[2] / 2, b[0] + dx));
+        b[1] = Math.max(b[3] / 2, Math.min(1 - b[3] / 2, b[1] + dy));
+      }
       draw();
     }
   }

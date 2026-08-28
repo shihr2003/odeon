@@ -25,17 +25,61 @@ def clip_labels_to_chip(label_gdf: gpd.GeoDataFrame,
     clipped = clipped[~clipped.geometry.is_empty].copy()
     return clipped
 
+def _largest_polygon(geom):
+    """Return the largest-area Polygon part of `geom`, or None if it has none."""
+    kind = geom.geom_type
+    if kind == "Polygon":
+        return geom
+    if kind in ("MultiPolygon", "GeometryCollection"):
+        parts = [g for g in geom.geoms
+                 if g.geom_type == "Polygon" and not g.is_empty]
+        if parts:
+            return max(parts, key=lambda g: g.area)
+    return None
+
+
+def _normalized_ring(geom, chip_transform: Affine, chip_size) -> list[float] | None:
+    """
+    Exterior ring of `geom` (largest part for multipart geometry) as a flat,
+    normalized [x1, y1, ..., xn, yn] in pixel-fraction coords, clamped to [0, 1].
+    Uses the same geo->pixel mapping as the bbox corners. Returns None when
+    `geom` has no polygonal part (caller then falls back to the bbox corners).
+    """
+    polygon = _largest_polygon(geom)
+    if polygon is None:
+        return None
+    coords = list(polygon.exterior.coords)
+    if len(coords) > 1 and coords[0] == coords[-1]:
+        coords = coords[:-1]                     # drop the closing duplicate vertex
+    if len(coords) < 3:
+        return None
+    ring: list[float] = []
+    for x, y in coords:
+        col, row = ~chip_transform * (x, y)
+        ring.append(min(1.0, max(0.0, col / chip_size)))
+        ring.append(min(1.0, max(0.0, row / chip_size)))
+    return ring
+
+
 def labels_to_yolo_bbox(label_gdf: gpd.GeoDataFrame,
                         chip_transform: Affine,
-                        chip_size) -> tuple[list[tuple[int, float, float, float, float]], list[int]]:
+                        chip_size,
+                        with_polygons: bool = False
+                        ) -> tuple[list[tuple[int, float, float, float, float]],
+                                   list[int], list[list[float]]]:
     """
     Converts polygons (clipped, hopefully) to normalized (class_id, x_c, y_c, w, h) bboxes in pixel-fraction coords.
     This is the YOLO format.
     Also returns the source-feature row index for each bbox (aligned lists), so
     boxes stay linked to their GeoJSON feature (and its attributes) downstream.
+    When `with_polygons` is True, returns a third aligned list of normalized
+    polygon rings (segmentation): the clipped geometry's exterior, or the bbox
+    corners as a fallback for non-polygonal geometry so the list never desyncs
+    from the bboxes. Empty list when `with_polygons` is False.
     """
     label_bboxes = []
     feature_ids = []
+    label_polygons = []
 
     for fid, row in label_gdf.iterrows():
         geom = row["geometry"]
@@ -61,7 +105,15 @@ def labels_to_yolo_bbox(label_gdf: gpd.GeoDataFrame,
         label_bboxes.append((int(row["class"]), x_center, y_center, width, height))
         feature_ids.append(int(fid))
 
-    return label_bboxes, feature_ids
+        if with_polygons:
+            ring = _normalized_ring(geom, chip_transform, chip_size)
+            if ring is None:                    # keep alignment: use the bbox corners
+                x0, x1 = x_center - width / 2, x_center + width / 2
+                y0, y1 = y_center - height / 2, y_center + height / 2
+                ring = [x0, y0, x1, y0, x1, y1, x0, y1]
+            label_polygons.append(ring)
+
+    return label_bboxes, feature_ids, label_polygons
 
 def resolve_source_images(labels_gdf: gpd.GeoDataFrame,
                           images_src: List[ImageMeta],
@@ -160,9 +212,11 @@ def extract_positive_chips(
         # Converting labels to different input kinds (only yolo is developed)
         label_bboxes = []
         label_feature_ids = []
+        label_polygons_norm = []
         if model_type.lower() == "yolo":
-            label_bboxes, label_feature_ids = labels_to_yolo_bbox(
-                clipped_labels, chip_transform, chip_cfg.chip_size)
+            label_bboxes, label_feature_ids, label_polygons_norm = labels_to_yolo_bbox(
+                clipped_labels, chip_transform, chip_cfg.chip_size,
+                with_polygons=chip_cfg.save_polygons)
             if not label_bboxes:
                 continue
 
@@ -182,6 +236,7 @@ def extract_positive_chips(
                 label_polygons=list(clipped_labels.geometry),
                 label_bboxes=label_bboxes,
                 label_feature_ids=label_feature_ids,
+                label_polygons_norm=label_polygons_norm,
                 class_ids=sorted({int(class_id) for class_id in clipped_labels["class"].tolist()}),
             )
         )
