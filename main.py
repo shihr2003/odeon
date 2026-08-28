@@ -277,6 +277,10 @@ def _ask_chip_config() -> tuple[ChipConfig, NegSamplingConfig]:
     default_rand_offset = round(chip_size * 0.5)
     rand_offset = prompt_int("Random offset max (pixels)", default=default_rand_offset, min_val=0, max_val=512)
     nodata_frac = prompt_float("Max nodata fraction (0–1)", default=0.25, min_val=0.0, max_val=1.0)
+    print_info("Polygon outlines are saved to the manifest and COCO segmentation "
+               "field (labels stay bbox for detection) — for future segmentation work.")
+    save_polygons = prompt_yes_no(
+        "Save irregular polygon outlines (segmentation) alongside boxes?", default=False)
 
     print_section("Negative Sampling")
     print_info("We recommend equal numbers of positive and negative chips.")
@@ -288,7 +292,8 @@ def _ask_chip_config() -> tuple[ChipConfig, NegSamplingConfig]:
                                     must_exist=True, extensions=[".geojson", ".json"])
 
     chip_cfg = ChipConfig(chip_size=chip_size, rand_offset_max=rand_offset,
-                          nodata_max_fraction=nodata_frac)
+                          nodata_max_fraction=nodata_frac,
+                          save_polygons=save_polygons)
     neg_cfg = NegSamplingConfig(neg_count=neg_count, min_distance_px=min_dist,
                                 hard_negative_gjson_path=hard_neg_path)
     return chip_cfg, neg_cfg
@@ -593,6 +598,7 @@ def run_prepare(proj_cfg: ProjConfig, master_seed: int, step):
         "Chip size": f"{chip_cfg.chip_size}px",
         "Random offset max": f"{chip_cfg.rand_offset_max}px",
         "Max nodata fraction": str(chip_cfg.nodata_max_fraction),
+        "Save polygons (segmentation)": "Yes" if chip_cfg.save_polygons else "No",
         "Negative chip count": str(neg_cfg.neg_count),
         "Min distance from pos": f"{neg_cfg.min_distance_px}px",
         "Hard negatives": str(neg_cfg.hard_negative_gjson_path or "None"),
@@ -693,7 +699,7 @@ def run_prepare(proj_cfg: ProjConfig, master_seed: int, step):
         print_info(f"Created {aug_count} augmented chips ({n_train} total train images)")
 
         print_step("Converting labels to COCO format...")
-        yolo_to_coco(prep_dir, classes)
+        yolo_to_coco(prep_dir, classes, manifest)
 
         manifest_path = write_manifest(manifest, prep_dir)
         print_step(f"Dataset manifest → {manifest_path}")

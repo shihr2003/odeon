@@ -94,6 +94,9 @@ export async function render(root) {
   chips.num("neg_count", "Negative chips", 100, { min: 0 });
   chips.num("min_distance_px", "Min distance from positives (px)", 1000, { min: 0 });
   chips.num("master_seed", "Master random seed", 42, { min: 0 });
+  // Also capture irregular polygon outlines (segmentation) — persisted to the
+  // manifest + COCO; labels stay bbox for detection. For future segmentation work.
+  chips.check("save_polygons", "Save irregular polygon outlines (segmentation)", false);
 
   const split = formBuilder();
   split.num("train_ratio", "Train ratio", 0.7, { min: 0, max: 1, step: 0.05 });

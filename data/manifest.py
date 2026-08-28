@@ -52,12 +52,20 @@ def chip_record(chip: Chip) -> dict:
     }
     if isinstance(chip, PosChip):
         feature_ids = chip.label_feature_ids or [-1] * len(chip.label_bboxes)
-        for (class_id, xc, yc, w, h), fid in zip(chip.label_bboxes, feature_ids):
-            record["boxes"].append({
+        # Optional segmentation rings, index-aligned with the bboxes (empty unless
+        # ChipConfig.save_polygons was set). Bbox stays the canonical geometry.
+        polygons = getattr(chip, "label_polygons_norm", None) or []
+        has_polygons = len(polygons) == len(chip.label_bboxes)
+        for i, ((class_id, xc, yc, w, h), fid) in enumerate(
+                zip(chip.label_bboxes, feature_ids)):
+            box = {
                 "feature_id": int(fid),
                 "class_id": int(class_id),
                 "bbox": [float(xc), float(yc), float(w), float(h)],
-            })
+            }
+            if has_polygons and polygons[i]:
+                box["polygon"] = [float(v) for v in polygons[i]]
+            record["boxes"].append(box)
     return record
 
 

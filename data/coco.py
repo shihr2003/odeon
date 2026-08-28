@@ -21,7 +21,8 @@ from data.prepare import read_yolo_labels
 SPLITS = ("train", "val", "test")
 
 
-def yolo_to_coco(prepared_dir: Path, classes: list[ClassDef]) -> dict[str, Path]:
+def yolo_to_coco(prepared_dir: Path, classes: list[ClassDef],
+                 manifest: dict = None) -> dict[str, Path]:
     """
     Create COCO annotation files from an augmented YOLO directory.
     Input: the prepared YOLO directory, post-augmentation, and the class list.
@@ -31,8 +32,22 @@ def yolo_to_coco(prepared_dir: Path, classes: list[ClassDef]) -> dict[str, Path]
     1. COCO category_id = ClassDef.class_id + 1 (index 0 is reserved for background).
     2. COCO bbox is absolute-pixel [x_min, y_min, width, height].
     3. Negative chips (empty .txt) still get an image entry with no annotations.
+    4. When the dataset was prepared with polygons (ChipConfig.save_polygons — read
+       from `manifest`), each annotation also gets a `segmentation` polygon: the
+       feature's real ring from the manifest, or the bbox rectangle as a fallback
+       (so every instance in a seg dataset carries a valid mask). Bboxes still come
+       from the .txt files, which stay bbox-only regardless.
     """
     prepared_dir = Path(prepared_dir)
+
+    # Segmentation is opt-in and sourced from the manifest (the .txt files hold only
+    # bboxes). Index box j in a chip record aligns with line j of its label file.
+    save_polygons = bool(
+        manifest and manifest.get("configs", {}).get("chip", {}).get("save_polygons"))
+    boxes_by_chip: dict[str, list] = {}
+    if save_polygons:
+        boxes_by_chip = {rec["chip_id"]: rec.get("boxes", [])
+                         for rec in manifest.get("chips", [])}
 
     categories = [
         {"id": c.class_id + 1, "name": c.class_name}
@@ -69,7 +84,11 @@ def yolo_to_coco(prepared_dir: Path, classes: list[ClassDef]) -> dict[str, Path]
                 continue
 
             bboxes, class_ids = read_yolo_labels(lbl_path)
-            for (xc, yc, w, h), class_id in zip(bboxes, class_ids):
+            # Manifest boxes align with .txt lines only when counts match; a
+            # mismatch (e.g. hand-edited labels) falls back to bbox-rectangle masks.
+            manifest_boxes = boxes_by_chip.get(img_path.stem, [])
+            aligned = save_polygons and len(manifest_boxes) == len(bboxes)
+            for j, ((xc, yc, w, h), class_id) in enumerate(zip(bboxes, class_ids)):
                 # normalized cxcywh -> absolute-pixel xywh
                 bw = w * width
                 bh = h * height
@@ -84,14 +103,27 @@ def yolo_to_coco(prepared_dir: Path, classes: list[ClassDef]) -> dict[str, Path]
                 if bw <= 0 or bh <= 0:
                     continue
 
-                annotations.append({
+                annotation = {
                     "id": ann_id,
                     "image_id": image_id,
                     "category_id": int(class_id) + 1,
                     "bbox": [x, y, bw, bh],
                     "area": bw * bh,
                     "iscrowd": 0,
-                })
+                }
+                if save_polygons:
+                    ring = None
+                    if aligned:
+                        poly = manifest_boxes[j].get("polygon")
+                        if poly:                    # normalized -> absolute pixels
+                            ring = []
+                            for k in range(0, len(poly) - 1, 2):
+                                ring.append(round(poly[k] * width, 2))
+                                ring.append(round(poly[k + 1] * height, 2))
+                    if ring is None:                # bbox rectangle (still a valid mask)
+                        ring = [x, y, x + bw, y, x + bw, y + bh, x, y + bh]
+                    annotation["segmentation"] = [ring]
+                annotations.append(annotation)
                 ann_id += 1
 
         coco = {"images": images, "annotations": annotations, "categories": categories}

@@ -37,6 +37,7 @@ class BoxIn(BaseModel):
     class_id: int
     bbox: list[float]
     feature_id: int = -1
+    polygon: Optional[list[float]] = None    # normalized [x1, y1, ...] segmentation ring
 
 
 class BoxesIn(BaseModel):

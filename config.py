@@ -52,6 +52,7 @@ class ChipConfig:
     rand_offset_max: int = 128          # in pixels
     nodata_max_fraction: float = 0.25   # reject chip if >n% nodata
     random_seed: int = 42               # reproducibility seed for chip offsets & negative sampling
+    save_polygons: bool = False         # also capture irregular polygon outlines (segmentation), not just bboxes
 
 @dataclass
 class Chip:
@@ -74,6 +75,10 @@ class PosChip(Chip):
     # source-feature row index (in the labels GeoJSON) per bbox, aligned with label_bboxes;
     # links each box to its feature attributes for the multi-attribute (MA) stage
     label_feature_ids: List[int] = field(default_factory=list, kw_only=True)
+    # normalized polygon rings (segmentation): one flat [x1, y1, ..., xn, yn] in
+    # pixel-fraction coords per bbox, index-aligned with label_bboxes. Empty unless
+    # ChipConfig.save_polygons was set — the bbox stays the canonical geometry.
+    label_polygons_norm: List = field(default_factory=list, kw_only=True)
 
 @dataclass
 class NegChip(Chip):

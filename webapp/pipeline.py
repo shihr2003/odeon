@@ -133,6 +133,7 @@ def run_prepare(cfg: dict, update) -> dict:
                                     round(int(cfg.get("chip_size", 512)) * 0.5))),
         nodata_max_fraction=float(cfg.get("nodata_max_fraction", 0.25)),
         random_seed=seed,
+        save_polygons=bool(cfg.get("save_polygons", False)),
     )
     neg_cfg = NegSamplingConfig(
         neg_count=int(cfg.get("neg_count", 100)),
@@ -177,7 +178,8 @@ def run_prepare(cfg: dict, update) -> dict:
     print(f"      train={counts.get('train', 0)}, val={counts.get('val', 0)}, "
           f"test={counts.get('test', 0)}")
 
-    print("[5/6] Formatting dataset (YOLO + COCO) and augmenting…")
+    print("[5/6] Formatting dataset (YOLO + COCO) and augmenting… "
+          f"(polygons: {'on' if chip_cfg.save_polygons else 'off'})")
     prep_dir = create_prepared_dirs(proj.prepared_dir)
     format_yolo(balanced, prep_dir)
     write_data_yaml(prepared_out_dir=prep_dir, classes=classes,
@@ -204,7 +206,7 @@ def run_prepare(cfg: dict, update) -> dict:
     )
     n_aug = augment_training_data(prep_dir, aug_cfg, manifest)
     print(f"      {n_aug} augmented chips")
-    yolo_to_coco(prep_dir, classes)
+    yolo_to_coco(prep_dir, classes, manifest)
     write_manifest(manifest, prep_dir)
 
     print("[6/6] Registering project…")
