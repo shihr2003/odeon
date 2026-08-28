@@ -24,7 +24,7 @@ from datetime import datetime
 from pathlib import Path
 
 JOBS_DIR = Path.home() / ".odeon" / "jobs"
-JOB_TYPES = ("prepare", "train_od", "train_ma", "infer")
+JOB_TYPES = ("prepare", "augment", "train_od", "train_ma", "infer")
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 

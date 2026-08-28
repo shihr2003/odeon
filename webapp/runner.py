@@ -30,6 +30,7 @@ from webapp import jobs, pipeline
 
 RUNNERS = {
     "prepare": pipeline.run_prepare,
+    "augment": pipeline.run_augment,
     "train_od": pipeline.run_train_od,
     "train_ma": pipeline.run_train_ma,
     "infer": pipeline.run_infer,

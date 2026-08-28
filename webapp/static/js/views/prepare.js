@@ -110,15 +110,6 @@ export async function render(root) {
   balance.num("undersample_ratio", "Undersample ratio", 1.0, { min: 0, max: 1, step: 0.1 });
   balance.num("fl_gamma", "Focal loss gamma (YOLO)", 0.0, { min: 0, step: 0.5 });
 
-  const augment = formBuilder();
-  augment.check("horizontal_flip", "Horizontal flip", true);
-  augment.check("vertical_flip", "Vertical flip", true);
-  augment.num("random_rotate_degrees", "Max rotation (°)", 0, { min: 0, max: 180 });
-  augment.num("random_brightness", "Brightness jitter", 0.1, { min: 0, max: 1, step: 0.05 });
-  augment.num("random_contrast", "Contrast jitter", 0.1, { min: 0, max: 1, step: 0.05 });
-  augment.num("gaussian_noise_std", "Gaussian noise std", 0.0, { min: 0, max: 1, step: 0.01 });
-  augment.num("n_augmentations", "Augmented copies per chip", 2, { min: 0, max: 10 });
-
   const section = (title, builder, extra = null) =>
     el("div", { class: "card form-section" },
       el("h3", {}, title),
@@ -128,7 +119,7 @@ export async function render(root) {
   const launch = el("button", { class: "btn accent" }, "Prepare dataset");
   launch.addEventListener("click", async () => {
     const cfg = { ...project.values(), ...inputs.values(), ...chips.values(),
-                  ...split.values(), ...balance.values(), ...augment.values() };
+                  ...split.values(), ...balance.values() };
     if (!cfg.project_name) { toast("Give the project a name", "err"); return; }
     if (!cfg.images_dir || !cfg.labels_path || !cfg.classes_path) {
       toast("Fill in the three input paths", "err"); return;
@@ -152,8 +143,8 @@ export async function render(root) {
     el("div", { class: "page-head" },
       el("h2", {}, "Prepare a new dataset"),
       el("p", {}, "Cut your rasters into training chips: import → chip " +
-        "extraction → split → balance → augmentation. The finished dataset " +
-        "appears in Projects, ready for review and training.")),
+        "extraction → split → balance. The finished dataset appears in " +
+        "Projects, ready to review, edit, and then augment before training.")),
     el("div", { class: "form-stack" },
       section("Project", project),
       section("Input data", inputs,
@@ -169,10 +160,11 @@ export async function render(root) {
       section("Chips & negatives", chips),
       section("Split", split),
       section("Class balancing", balance),
-      section("Augmentation (training split only)", augment),
       el("div", { class: "row" },
         launch,
         el("span", { class: "muted", style: "font-size:13px" },
-          "Runs in the background — you can keep working while it cooks."))),
+          "Runs in the background — you can keep working while it cooks. " +
+          "Augment the training split from the project's Augment tab after " +
+          "reviewing the chips."))),
   );
 }

@@ -11,6 +11,7 @@ import * as chips from "./views/chips.js";
 import * as editor from "./views/editor.js";
 import * as attributes from "./views/attributes.js";
 import * as prepare from "./views/prepare.js";
+import * as augment from "./views/augment.js";
 import * as train from "./views/train.js";
 import * as jobsView from "./views/jobs.js";
 import * as results from "./views/results.js";
@@ -25,6 +26,7 @@ const routes = [
   { re: /^#\/p\/([^/]+)\/chips$/, view: chips },
   { re: /^#\/p\/([^/]+)\/edit\/(.+)$/, view: editor },
   { re: /^#\/p\/([^/]+)\/attributes$/, view: attributes },
+  { re: /^#\/p\/([^/]+)\/augment$/, view: augment },
   { re: /^#\/p\/([^/]+)\/train$/, view: train },
   { re: /^#\/p\/([^/]+)\/results\/([^/]+)$/, view: results },
   { re: /^#\/p\/([^/]+)\/results$/, view: results },
@@ -74,6 +76,7 @@ function renderTopbar(pid, section) {
         tab(`#/p/${pid}`, "Overview", section === "overview"),
         tab(`#/p/${pid}/chips`, "Chips", section === "chips" || section === "edit"),
         tab(`#/p/${pid}/attributes`, "Attributes", section === "attributes"),
+        tab(`#/p/${pid}/augment`, "Augment", section === "augment"),
         tab(`#/p/${pid}/train`, "Train", section === "train"),
         tab(`#/p/${pid}/results`, "Results", section === "results"),
         jobsLink(),
@@ -114,6 +117,7 @@ async function route() {
         : currentHash.includes("/edit/") ? "edit"
         : currentHash.endsWith("/chips") ? "chips"
         : currentHash.endsWith("/attributes") ? "attributes"
+        : currentHash.endsWith("/augment") ? "augment"
         : currentHash.endsWith("/train") ? "train"
         : currentHash.includes("/results") ? "results"
         : "overview";

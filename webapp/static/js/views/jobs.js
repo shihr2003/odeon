@@ -4,8 +4,8 @@
 import { api } from "../api.js";
 import { el, toast, statusPill, classColor } from "../ui.js";
 
-const TYPE_LABELS = { prepare: "Data preparation", train_od: "OD training",
-  train_ma: "MA training", infer: "Inference" };
+const TYPE_LABELS = { prepare: "Data preparation", augment: "Augmentation",
+  train_od: "OD training", train_ma: "MA training", infer: "Inference" };
 
 // ── Tiny SVG line chart ──────────────────────────────────────────────────
 function lineChart(rows, keys, width = 420, height = 150) {
@@ -96,6 +96,9 @@ async function renderDetail(root, jobId) {
     if (r.type === "prepare" && o.project_id)
       out.push(el("a", { class: "btn accent small", href: `#/p/${o.project_id}` },
         "Open the new project"));
+    if (r.type === "augment" && o.project_id)
+      out.push(el("a", { class: "btn accent small", href: `#/p/${o.project_id}/chips` },
+        `View chips (${o.n_augmented ?? "?"} augmented)`));
     if (o.weights)
       out.push(el("div", { class: "row", style: "gap:8px" },
         el("span", { class: "badge acc" }, "weights"),
