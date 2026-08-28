@@ -40,6 +40,7 @@ from data.balance import balance_chips_pipeline
 from data.augment import augment_training_data
 from data.manifest import (
     build_manifest, build_feature_table, write_manifest, load_manifest,
+    classes_from_manifest,
 )
 from data.attributes import export_annotation_template, import_annotation_csv
 from train.trainer import train, variant_of
@@ -189,16 +190,17 @@ def _export_crops_for_results(results, crops_dir: Path, crop_margin: float) -> i
 # ═════════════════════════════════════════════════════════════════════════════
 
 def _ask_pipeline_mode() -> str:
-    """Returns one of: full, prepare, train_od, infer_od, train_ma, infer_ma."""
+    """Returns one of: full, prepare, augment, train_od, infer_od, train_ma, infer_ma."""
     options = [
-        "Full Pipeline        (prepare + training + inference, OD & MA)",
-        "Prepare Data         (chips → split → balance → augment → dataset)",
+        "Full Pipeline        (prepare + augment + training + inference)",
+        "Prepare Data         (chips → split → balance → dataset)",
+        "Augment Dataset      (add augmented copies to a prepared dataset)",
         "Train OD Model       (object detection, from a prepared dataset)",
         "OD Inference         (use existing weights on new images)",
         "Train MA Classifier  (multi-attribute, from a prepared dataset)",
         "MA Inference         (classify cropped feature chips)",
     ]
-    modes = ["full", "prepare", "train_od", "infer_od", "train_ma", "infer_ma"]
+    modes = ["full", "prepare", "augment", "train_od", "infer_od", "train_ma", "infer_ma"]
     idx = prompt_choice("Workflow", options, default=0)
     print_info(f"Selected: [magenta]{options[idx].split('(')[0].strip()}[/magenta]")
     return modes[idx]
@@ -655,12 +657,10 @@ def run_prepare(proj_cfg: ProjConfig, master_seed: int, step):
         f"val={bal_counts.get('val', 0)}, test={bal_counts.get('test', 0)}"
     )
 
-    # ── Augmentation & Data Formatting ───────────────────────────────────────
-    step("Augmentation & Data Formatting")
-    aug_cfg = _ask_augment_config()
-    aug_cfg.random_seed = master_seed
+    # ── Data Formatting ──────────────────────────────────────────────────────
+    step("Data Formatting")
 
-    def _prepare_and_augment():
+    def _format_dataset():
         print_step("Formatting prepared dataset (YOLO + COCO, model-agnostic)...")
         prep_dir = create_prepared_dirs(proj_cfg.prepared_dir)
         format_yolo(balanced_chips, prep_dir)
@@ -677,8 +677,8 @@ def run_prepare(proj_cfg: ProjConfig, master_seed: int, step):
             n_lbl = len(list((prep_dir / split / "labels").glob("*.txt")))
             print_step(f"{split}: {n_img} images, {n_lbl} labels")
 
-        # Manifest before augmentation so augmented copies can link back to
-        # their source features (attributes ride along for the MA stage).
+        # Original chips only — augmentation is a separate step, run after the
+        # chips have been reviewed/edited (attributes ride along for the MA stage).
         manifest = build_manifest(
             chips=balanced_chips,
             classes=classes,
@@ -687,16 +687,11 @@ def run_prepare(proj_cfg: ProjConfig, master_seed: int, step):
                                          source_image_column=source_image_column),
             configs={
                 "chip": chip_cfg, "negative_sampling": neg_cfg,
-                "split": split_cfg, "balance": bal_cfg, "augmentation": aug_cfg,
+                "split": split_cfg, "balance": bal_cfg,
             },
             master_seed=master_seed,
             version=ODEON_VERSION,
         )
-
-        print_step("Augmenting training data...")
-        aug_count = augment_training_data(prep_dir, aug_cfg, manifest)
-        n_train = len(list((prep_dir / "train" / "images").glob("*.png")))
-        print_info(f"Created {aug_count} augmented chips ({n_train} total train images)")
 
         print_step("Converting labels to COCO format...")
         yolo_to_coco(prep_dir, classes, manifest)
@@ -705,11 +700,40 @@ def run_prepare(proj_cfg: ProjConfig, master_seed: int, step):
         print_step(f"Dataset manifest → {manifest_path}")
         return prep_dir, manifest
 
-    prep_dir, manifest = _run_stage("Augmentation & Formatting", _prepare_and_augment)
+    prep_dir, manifest = _run_stage("Data Formatting", _format_dataset)
     print_success(f"Prepared dataset ready: {prep_dir}")
     print_info("This dataset can be reused by the training workflows without "
                "regenerating chips.")
     return prep_dir, manifest, classes
+
+
+def run_augment(prepared_dir: Path, manifest: dict, classes: list, step) -> dict:
+    """
+    Augmentation stage: (re)generate augmented training chips for a prepared
+    dataset, in place. Idempotent — clears previous augmentations and reads
+    labels (boxes + polygons) from the manifest, so it can be run after chip
+    edits. Rebuilds COCO and rewrites the manifest. Returns the updated manifest.
+    """
+    from dataclasses import asdict
+
+    step("Augmentation")
+    aug_cfg = _ask_augment_config()
+    aug_cfg.random_seed = manifest.get("master_seed", 42)
+
+    def _augment():
+        print_step("Augmenting training data (idempotent; reads current labels)...")
+        n_aug = augment_training_data(prepared_dir, aug_cfg, manifest)
+        n_train = sum(1 for c in manifest["chips"] if c["split"] == "train")
+        print_info(f"Created {n_aug} augmented chips ({n_train} total train chips)")
+        manifest.setdefault("configs", {})["augmentation"] = asdict(aug_cfg)
+        print_step("Rebuilding COCO annotations...")
+        yolo_to_coco(prepared_dir, classes, manifest)
+        write_manifest(manifest, prepared_dir)
+        return manifest
+
+    result = _run_stage("Augmentation", _augment)
+    print_success("Augmentation complete.")
+    return result
 
 
 def _ask_prepared_dir(proj_cfg: ProjConfig) -> tuple[Path, dict]:
@@ -841,7 +865,7 @@ def _classify_and_attach(results, ma_weights: Path, crops_dir: Path,
 # ═════════════════════════════════════════════════════════════════════════════
 
 def run_full_pipeline():
-    step = _make_stepper(11)
+    step = _make_stepper(12)
 
     # ── Project Configuration ────────────────────────────────────────────────
     step("Project Configuration")
@@ -854,8 +878,11 @@ def run_full_pipeline():
     _create_project_dirs(proj_cfg, full=True)
     master_seed = _ask_master_seed()
 
-    # ── Prepare (Data Import → Chips → Split → Balance → Augment/Format) ─────
+    # ── Prepare (Data Import → Chips → Split → Balance → Format) ─────────────
     prep_dir, manifest, classes = run_prepare(proj_cfg, master_seed, step)
+
+    # ── Augmentation (auto in the full pipeline; a separate step elsewhere) ──
+    manifest = run_augment(prep_dir, manifest, classes, step)
 
     # ── OD Training ──────────────────────────────────────────────────────────
     best_weights, model_type = run_od_training(proj_cfg, prep_dir, manifest, step)
@@ -919,8 +946,29 @@ def run_prepare_pipeline():
     prep_dir, manifest, _ = run_prepare(proj_cfg, master_seed, step)
 
     print_success("Data preparation complete.")
-    print_info(f"Point the training workflows at: [yellow]{prep_dir}[/yellow]")
+    print_info("Review/edit chips in the web app, then run the 'Augment Dataset' "
+               "workflow before training.")
+    print_info(f"Prepared dataset: [yellow]{prep_dir}[/yellow]")
     print_completion_banner(prep_dir)
+
+
+def run_augment_pipeline():
+    step = _make_stepper(3)
+
+    step("Project Configuration")
+    name, output_dir = _ask_project_config()
+    proj_cfg = _build_proj_config(name, output_dir)
+    print_success(f"Project: [magenta]{proj_cfg.project_dir}[/magenta]")
+    _create_project_dirs(proj_cfg, full=True)
+
+    step("Dataset Selection")
+    print_info("Select the prepared dataset to augment (created by 'Prepare Data').")
+    prepared_dir, manifest = _ask_prepared_dir(proj_cfg)
+    classes = classes_from_manifest(manifest)
+
+    run_augment(prepared_dir, manifest, classes, step)
+    print_success("Augmented dataset ready for training.")
+    print_completion_banner(prepared_dir)
 
 
 def run_od_training_pipeline():
@@ -1135,6 +1183,7 @@ def main():
         workflows = {
             "full": run_full_pipeline,
             "prepare": run_prepare_pipeline,
+            "augment": run_augment_pipeline,
             "train_od": run_od_training_pipeline,
             "infer_od": run_od_inference_pipeline,
             "train_ma": run_ma_training_pipeline,

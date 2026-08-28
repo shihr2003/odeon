@@ -102,7 +102,6 @@ def run_prepare(cfg: dict, update) -> dict:
     )
     from data.coco import yolo_to_coco
     from data.balance import balance_chips_pipeline
-    from data.augment import augment_training_data
     from data.manifest import build_manifest, build_feature_table, write_manifest
 
     seed = int(cfg.get("master_seed", 42))
@@ -178,7 +177,7 @@ def run_prepare(cfg: dict, update) -> dict:
     print(f"      train={counts.get('train', 0)}, val={counts.get('val', 0)}, "
           f"test={counts.get('test', 0)}")
 
-    print("[5/6] Formatting dataset (YOLO + COCO) and augmenting… "
+    print("[5/6] Formatting dataset (YOLO + COCO)… "
           f"(polygons: {'on' if chip_cfg.save_polygons else 'off'})")
     prep_dir = create_prepared_dirs(proj.prepared_dir)
     format_yolo(balanced, prep_dir)
@@ -186,26 +185,16 @@ def run_prepare(cfg: dict, update) -> dict:
                     train_path=prep_dir / "train" / "images",
                     val_path=prep_dir / "val" / "images",
                     test_path=prep_dir / "test" / "images")
-    aug_cfg = AugmentationConfig(
-        horizontal_flip=bool(cfg.get("horizontal_flip", True)),
-        vertical_flip=bool(cfg.get("vertical_flip", True)),
-        random_rotate_degrees=float(cfg.get("random_rotate_degrees", 0.0)),
-        random_brightness=float(cfg.get("random_brightness", 0.1)),
-        random_contrast=float(cfg.get("random_contrast", 0.1)),
-        gaussian_noise_std=float(cfg.get("gaussian_noise_std", 0.0)),
-        n_augmentations=int(cfg.get("n_augmentations", 2)),
-        random_seed=seed,
-    )
+    # Augmentation is now a separate, re-runnable step (run_augment) so users can
+    # review/edit chips first — this produces original chips only.
     manifest = build_manifest(
         chips=balanced, classes=classes, attribute_names=attribute_columns,
         features=build_feature_table(labels_gdf, attribute_columns,
                                      source_image_column=source_image_column),
         configs={"chip": chip_cfg, "negative_sampling": neg_cfg,
-                 "split": split_cfg, "balance": bal_cfg, "augmentation": aug_cfg},
+                 "split": split_cfg, "balance": bal_cfg},
         master_seed=seed, version=cfg.get("odeon_version"),
     )
-    n_aug = augment_training_data(prep_dir, aug_cfg, manifest)
-    print(f"      {n_aug} augmented chips")
     yolo_to_coco(prep_dir, classes, manifest)
     write_manifest(manifest, prep_dir)
 
@@ -219,6 +208,50 @@ def run_prepare(cfg: dict, update) -> dict:
                            if Path(p["prepared_dir"]) == prep_dir), None)
     print(f"Prepared dataset ready: {prep_dir}")
     return {"prepared_dir": str(prep_dir), "project_id": project_id}
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+#  Augmentation (separate, re-runnable step over a prepared dataset)
+# ═════════════════════════════════════════════════════════════════════════════
+
+def run_augment(cfg: dict, update) -> dict:
+    """
+    (Re)generate augmented training chips for an existing project. Idempotent:
+    previous augmentations are cleared first, and labels are read from the
+    manifest so chip edits (and polygons) are picked up. Rebuilds COCO after.
+    """
+    from dataclasses import asdict
+    from data.manifest import load_manifest, write_manifest, classes_from_manifest
+    from data.augment import augment_training_data
+    from data.coco import yolo_to_coco
+
+    project = registry.get_project(cfg["project_id"])
+    prepared_dir = Path(project["prepared_dir"])
+    manifest = load_manifest(prepared_dir)
+
+    aug_cfg = AugmentationConfig(
+        horizontal_flip=bool(cfg.get("horizontal_flip", True)),
+        vertical_flip=bool(cfg.get("vertical_flip", True)),
+        random_rotate_degrees=float(cfg.get("random_rotate_degrees", 0.0)),
+        random_brightness=float(cfg.get("random_brightness", 0.1)),
+        random_contrast=float(cfg.get("random_contrast", 0.1)),
+        gaussian_noise_std=float(cfg.get("gaussian_noise_std", 0.0)),
+        n_augmentations=int(cfg.get("n_augmentations", 2)),
+        random_seed=int(manifest.get("master_seed", 42)),
+    )
+
+    print(f"Augmenting training split of {project['name']} — "
+          f"{aug_cfg.n_augmentations} copies/chip, seed {aug_cfg.random_seed}")
+    n_aug = augment_training_data(prepared_dir, aug_cfg, manifest)
+    # Record the augmentation actually applied, then rebuild COCO + persist.
+    manifest.setdefault("configs", {})["augmentation"] = asdict(aug_cfg)
+    yolo_to_coco(prepared_dir, classes_from_manifest(manifest), manifest)
+    write_manifest(manifest, prepared_dir)
+
+    n_train = sum(1 for c in manifest["chips"] if c["split"] == "train")
+    print(f"Done: {n_aug} augmented chips ({n_train} total train chips).")
+    return {"n_augmented": n_aug, "n_train": n_train,
+            "project_id": cfg["project_id"], "prepared_dir": str(prepared_dir)}
 
 
 # ═════════════════════════════════════════════════════════════════════════════
