@@ -6,6 +6,8 @@ ODEON handles the full workflow: from raw GeoTIFFs and labeled GeoJSON files to 
 
 ## Quick Start
 
+This installation guide is outdated — install with venv and git instead.
+
 First download or clone via git the codebase to your local machine:
 ```bash
 git clone https://github.com/shihr2003/ODEON.git
