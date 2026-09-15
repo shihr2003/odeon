@@ -54,7 +54,7 @@ def _normalized_ring(geom, chip_transform: Affine, chip_size) -> list[float] | N
     if len(coords) < 3:
         return None
     ring: list[float] = []
-    for x, y in coords:
+    for x, y, *_ in coords:                  # ignore any Z/M (3D GeoJSON coords)
         col, row = ~chip_transform * (x, y)
         ring.append(min(1.0, max(0.0, col / chip_size)))
         ring.append(min(1.0, max(0.0, row / chip_size)))

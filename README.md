@@ -33,38 +33,14 @@ You'll be prompted to choose one of six workflows:
 
 ## ODEON Web — the browser workbench
 
-Alongside the CLI, ODEON ships a local web app for the human-in-the-loop
-parts of the pipeline:
+Alongside the CLI, we are experimenting with a local web app to allow visualization:
 
 ```bash
 python -m webapp
 ```
 
 This starts a local server (default http://127.0.0.1:8000) and opens your
-browser. No build step, no internet connection and no extra tooling required —
-the frontend is plain HTML/CSS/JS served by FastAPI.
-
-What you can do there:
-
-- **Projects** — register any prepared dataset (the folder holding
-  `manifest.json`) as a named project and switch between them.
-- **Overview** — dataset dashboard: split sizes, class distribution, box
-  counts and attribute-labeling progress.
-- **Review chips** — browse every generated chip with box overlays; filter by
-  split, class, positives/negatives or augmented copies.
-- **Edit bounding boxes** — a Roboflow-style editor (draw, move, resize,
-  re-class, delete, undo/redo, zoom/pan, keyboard shortcuts). Saving updates
-  the YOLO label file, the dataset manifest **and** the COCO annotations
-  together, so every model trains on the corrected boxes. Augmented copies are
-  read-only — edit the source chip instead.
-- **Label attributes** — tri-state (present / absent / unknown) labeling of
-  MA attributes over context-padded feature crops, with a keyboard-first
-  zoom view. Values land in `manifest.json`, exactly where MA training reads
-  them; you can also add new attribute columns here.
-
-Heavy compute (chip generation, training, inference) stays in `python
-main.py`; the web app reads and edits the same project folders, so the two
-can be used side by side.
+browser. 
 
 ## What You Need
 
@@ -72,7 +48,7 @@ Before running ODEON, you will need three things:
 
 - **Raster images** — GeoTIFF files (`.tif`) of your study area
 - **Labels** — a GeoJSON file with polygon geometries
-- **Classes file** — a plain .txt file mapping class IDs to names:
+- **Classes file** — a plain .txt file mapping class IDs (column `class`) to names:
   ```
   0 Fort
   1 Mound
@@ -200,7 +176,7 @@ Choose one or more output formats:
 
 ### 11. Multi-Attribute Classification (MAC)
 
-The MAC stage answers "what does this feature contain?" for every detected feature — one shared multi-label classifier (default: ResNet-50, ImageNet pretrained) over per-feature crops with a configurable context margin (default 50% of the bbox size per side).
+The MAC stage gives label(s) for detected feature (default: ResNet-50, ImageNet pretrained).
 
 **Where the attribute labels come from — two flexible paths:**
 
