@@ -10,7 +10,7 @@
 
 For archaeologists with little familiarity with similar CLI applications, we recommend using [uv](https://docs.astral.sh/uv/getting-started/installation/), a small tool that installs Python and manages dependencies on both macOS and Windows, to set up ODEON.
 
-First download or clone via git the codebase to your local machine in Terminal (macOS) or PowerShell (Windows).
+First download or clone via git the codebase to your local machine in Terminal (macOS) or PowerShell (Windows). You can also download `ZIP` and uncompress it to your local machine.
 
 ``` bash
 git clone https://github.com/shihr2003/ODEON.git
@@ -114,7 +114,7 @@ uv run -m webapp
 
 ## Workflow Choices
 
-![*ODEON CLI*](images/clipboard-3857241752.png){width="80%"}
+![*ODEON CLI*](images/clipboard-3857241752.png)
 
 You will be prompted to choose one of seven workflows. Please note that for workflows 3-7, you will be able to select prepared dataset by providing ODEON with the correct path.
 
@@ -144,7 +144,7 @@ Before running ODEON, you will need three things:
 
 Optionally, the labels GeoJSON may carry **attribute columns** for the MA stage — boolean-like per-feature properties (values `0/1`, `true/false`, `yes/no`; blank = unknown), *e.g.* `architecture`, `erosion_gully`, and `truncation`. ODEON auto-detects such columns and asks you to confirm them.
 
-![*Attribute column detection*](images/clipboard-2122065546.png){width="80%"}
+![*Attribute column detection*](images/clipboard-2122065546.png)
 
 Optionally, the labels GeoJSON may carry a **source image column**. This is to prevent slightly offset rasters that are overlapping. In our tests, we specify the `.tif` from which we label the archaeological site.
 
@@ -184,7 +184,7 @@ ODEON cuts your large rasters into training-sized chips.
 
 All chips are saved as georeferenced GeoTIFFs in `pos` and `neg` folders.
 
-![*An example of chip settings*](images/clipboard-3801502423.png){width="100%"}
+![*An example of chip settings*](images/clipboard-3801502423.png)
 
 ### Data Split
 
@@ -334,4 +334,4 @@ Core requirements (see `requirements.txt`):
 - Rich (CLI interface)
 - NumPy, SciPy, PyYAML
 
-GPU is recommended — ODEON auto-detects CUDA availability and falls back to CPU.
+As in most ML projects, we recommend using GPU. ODEON will auto-detect CUDA availability and fall back to CPU.
