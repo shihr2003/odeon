@@ -1,55 +1,63 @@
 # ODEON
 
-**Object Detection on Earth Observation for aNtiquity** — a pipeline for training and running computer-vision models on satellite and aerial imagery, designed specifically for archaeological feature detection.
+**ODEON** (**O**bject **D**etection on **E**arth **O**bservation for a**N**tiquity) is a computer-vision pipeline for training archaeological site detection models on satellite, aerial, and geophysical imagery.
 
-ODEON handles the full workflow: from raw GeoTIFFs and labeled GeoJSON files to trained models and predictions. Since 0.3 it is a **two-stage** solution: object detection (OD) finds archaeological features, and an optional **multi-attribute (MA) classifier** labels each found feature with attributes (e.g. a mound containing architecture, erosion gullies, truncation, holloways).
+## Updates
+
+**`v0.3.1`**: Since 0.3, ODEON is a two-stage workflow. It now supports object detection (OD) that finds archaeological features and an optional multi-attribute (MA) classifier that labels each detected sites with attributes (*e.g.*, an artificial mound or *tell* containing rampart, erosion gullies, etc.). We now have a preliminary web-based front end, although we recommend using the command line interface for now (see below).
 
 ## Quick Start
 
 First download or clone via git the codebase to your local machine:
-```bash
+
+``` bash
 git clone https://github.com/shihr2003/ODEON.git
 ```
 
 Install the requirements by using the following command (or in a conda env):
-```bash
+
+``` bash
 pip install -r requirements.txt
 ```
 
 Run the program:
-```bash
+
+``` bash
 python main.py
 ```
 
 ## Workflow Choices
+
 You'll be prompted to choose one of six workflows:
 
-1. **Full Pipeline** — data prep → OD training → MAC training → inference → export
-2. **Chip Preparation** — chips → split → balance → augment → a reusable, model-agnostic prepared dataset
-3. **Train OD Model** — train any supported detector on an existing prepared dataset (no chip regeneration)
-4. **OD Inference** — run trained weights on new images, optionally exporting detection crops
-5. **Train MAC Classifier** — train the multi-attribute classifier on an existing prepared dataset
-6. **MAC Inference** — classify attributes on cropped feature chips (from OD's crop export or hand-prepared)
+1.  **Full Pipeline** — data prep → OD training → MAC training → inference → export
+2.  **Chip Preparation** — chips → split → balance → augment → a reusable, model-agnostic prepared dataset
+3.  **Train OD Model** — train any supported detector on an existing prepared dataset (no chip regeneration)
+4.  **OD Inference** — run trained weights on new images, optionally exporting detection crops
+5.  **Train MAC Classifier** — train the multi-attribute classifier on an existing prepared dataset
+6.  **MAC Inference** — classify attributes on cropped feature chips (from OD's crop export or hand-prepared)
 
 ## ODEON Web — the browser workbench
 
 Alongside the CLI, we are experimenting with a local web app to allow visualization:
 
-```bash
+``` bash
 python -m webapp
 ```
 
-This starts a local server (default http://127.0.0.1:8000) and opens your
-browser. 
+This starts a local server (default <http://127.0.0.1:8000>) and opens your browser.
 
 ## What You Need
 
 Before running ODEON, you will need three things:
 
 - **Raster images** — GeoTIFF files (`.tif`) of your study area
+
 - **Labels** — a GeoJSON file with polygon geometries
+
 - **Classes file** — a plain .txt file mapping class IDs (column `class`) to names:
-  ```
+
+  ```         
   0 Fort
   1 Mound
   2 Road
@@ -78,17 +86,17 @@ ODEON cuts your large rasters into training-sized chips.
 **Positive chips** are extracted around labeled features:
 
 | Parameter | Default | What it does |
-|-----------|---------|--------------|
+|-----------------------|-------------------|-----------------------------|
 | `chip_size` | 512 | Chip dimensions in pixels (64–2048) |
 | `rand_offset_max` | 50% of chip size | Random offset so features aren't always centered |
 | `nodata_max_fraction` | 0.25 | Reject chips with more than 25% nodata pixels |
 
 **Negative chips** are randomly sampled from background areas:
 
-| Parameter | Default | What it does                                   |
-|-----------|---------|------------------------------------------------|
-| `neg_count` | 100 | number of background chips                     |
-| `min_distance_px` | 1000 | Minimum pixel distance from any positive chip  |
+| Parameter | Default | What it does |
+|--------------|--------------|---------------------------------------------|
+| `neg_count` | 100 | number of background chips |
+| `min_distance_px` | 1000 | Minimum pixel distance from any positive chip |
 | `hard_negative_path` | None | Optional GeoJSON of known false-positive areas |
 
 All chips are saved as geo-referenced GeoTIFFs.
@@ -97,56 +105,56 @@ All chips are saved as geo-referenced GeoTIFFs.
 
 Splits chips into train, validation, and test sets.
 
-| Parameter | Default | What it does                                                                  |
-|-----------|---------|-------------------------------------------------------------------------------|
-| `train_ratio` | 0.7     | Fraction for training                                                         |
-| `val_ratio` | 0.2     | Fraction for validation                                                       |
-| `test_ratio` | Auto    | Fraction for testing                                                          |
-| `stratify_by_class` | True    | Keeps class distribution (including negative examples) balanced across splits |
+| Parameter | Default | What it does |
+|------------|------------|-------------------------------------------------|
+| `train_ratio` | 0.7 | Fraction for training |
+| `val_ratio` | 0.2 | Fraction for validation |
+| `test_ratio` | Auto | Fraction for testing |
+| `stratify_by_class` | True | Keeps class distribution (including negative examples) balanced across splits |
 
 ### 6. Class Balancing
 
 Archaeological datasets tend to be heavily imbalanced. ODEON offers several strategies you can combine:
 
-| Strategy | Default | What it does                                         |
-|----------|---------|------------------------------------------------------|
-| Weighted loss | On | Assigns inverse-frequency weights to each class      |
-| Oversampling | 1.0x (off) | Duplicates minority class chips                      |
-| Undersampling | 1.0x (off) | Removes majority class chips                         |
-| Auto ratio | On | Automatically balances classes to the median count   |
+| Strategy | Default | What it does |
+|-------------|-------------|----------------------------------------------|
+| Weighted loss | On | Assigns inverse-frequency weights to each class |
+| Oversampling | 1.0x (off) | Duplicates minority class chips |
+| Undersampling | 1.0x (off) | Removes majority class chips |
+| Auto ratio | On | Automatically balances classes to the median count |
 | Focal loss gamma | 0.0 (off) | Focuses training on hard examples (Ultralytics only) |
 
 ### 7. Augmentation
 
 Generates augmented copies of **training** chips using bbox-safe transforms via Albumentations.
 
-| Parameter | Default | What it does |
-|-----------|---------|--------------|
-| `horizontal_flip` | On | Random horizontal flip |
-| `vertical_flip` | On | Random vertical flip |
-| `random_rotate_degrees` | 0 | Max rotation angle (0–180) |
-| `random_brightness` | 0.2 | Brightness jitter range |
-| `random_contrast` | 0.2 | Contrast jitter range |
-| `gaussian_noise_std` | 0.02 | Gaussian noise standard deviation |
-| `n_augmentations` | 2 | Augmented copies per training chip |
+| Parameter               | Default | What it does                       |
+|-------------------------|---------|------------------------------------|
+| `horizontal_flip`       | On      | Random horizontal flip             |
+| `vertical_flip`         | On      | Random vertical flip               |
+| `random_rotate_degrees` | 0       | Max rotation angle (0–180)         |
+| `random_brightness`     | 0.2     | Brightness jitter range            |
+| `random_contrast`       | 0.2     | Contrast jitter range              |
+| `gaussian_noise_std`    | 0.02    | Gaussian noise standard deviation  |
+| `n_augmentations`       | 2       | Augmented copies per training chip |
 
 ### 8. Training
 
 Pick a model and configure training. Training always starts from a prepared dataset directory — either the one just created (full pipeline) or any earlier one (Train OD workflow).
 
 | Parameter | Default | What it does |
-|-----------|---------|--------------|
-| `model_type` | yolo    | `yolo`, `rtdetr`, `frcnn`, or `ssd` |
-| `epochs` | 300     | Training epochs |
-| `batch_size` | -1      | Batch size (-1 for auto based on GPU memory) |
-| `learning_rate` | 0.001   | Initial learning rate |
-| `optimizer` | AdamW   | AdamW, SGD, or Adam |
-| `patience` | 10      | Early stopping patience (epochs without improvement) |
-| `iou_threshold` | 0.5     | IoU threshold for mAP calculation |
-| `weight_decay` | 0.0     | L2 regularization |
-| `dropout` | 0.0     | Dropout rate |
-| `pretrained` | True    | Start from COCO pretrained weights |
-| `num_workers` | 4       | Dataloader workers |
+|-----------------------|-------------------|-----------------------------|
+| `model_type` | yolo | `yolo`, `rtdetr`, `frcnn`, or `ssd` |
+| `epochs` | 300 | Training epochs |
+| `batch_size` | -1 | Batch size (-1 for auto based on GPU memory) |
+| `learning_rate` | 0.001 | Initial learning rate |
+| `optimizer` | AdamW | AdamW, SGD, or Adam |
+| `patience` | 10 | Early stopping patience (epochs without improvement) |
+| `iou_threshold` | 0.5 | IoU threshold for mAP calculation |
+| `weight_decay` | 0.0 | L2 regularization |
+| `dropout` | 0.0 | Dropout rate |
+| `pretrained` | True | Start from COCO pretrained weights |
+| `num_workers` | 4 | Dataloader workers |
 
 Training outputs `best.pt` (model weights), a per-epoch CSV log, and a JSON summary with final metrics.
 
@@ -154,13 +162,13 @@ Training outputs `best.pt` (model weights), a per-epoch CSV log, and a JSON summ
 
 Runs sliding-window inference over full-size raster images.
 
-| Parameter | Default | What it does |
-|-----------|---------|--------------|
-| `tile_size` | 512     | Sliding window size in pixels |
-| `overlap` | 0.1     | Overlap between adjacent tiles (0–0.5) |
-| `confidence_threshold` | 0.5     | Minimum confidence to keep a detection |
-| `nms_iou_threshold` | 0.3     | IoU threshold for non-maximum suppression |
-| `batch_size` | 8       | Batch size for GPU inference |
+| Parameter              | Default | What it does                              |
+|-----------------------|-------------------|-----------------------------|
+| `tile_size`            | 512     | Sliding window size in pixels             |
+| `overlap`              | 0.1     | Overlap between adjacent tiles (0–0.5)    |
+| `confidence_threshold` | 0.5     | Minimum confidence to keep a detection    |
+| `nms_iou_threshold`    | 0.3     | IoU threshold for non-maximum suppression |
+| `batch_size`           | 8       | Batch size for GPU inference              |
 
 Predictions are automatically converted from tile-relative pixel coordinates to full-image geo-coordinates, merged across overlapping tiles, and filtered with per-class NMS.
 
@@ -180,8 +188,8 @@ The MAC stage gives label(s) for detected feature (default: ResNet-50, ImageNet 
 
 **Where the attribute labels come from — two flexible paths:**
 
-1. **Attribute columns in your labels GeoJSON** (detected during data preparation, stored in the dataset manifest). Blank cells mean "unlabeled" and are masked out of the training loss, so partially annotated datasets still train.
-2. **The annotation template** — if your data has no attributes, the Train-MA workflow exports `ma_annotations.csv` (one row per labeled feature with full metadata: class, source image, geo coordinates, crop thumbnail path) plus a folder of crop thumbnails. Fill the attribute cells in Excel/QGIS (`1/0`, `yes/no`; blank = unknown), then re-run the workflow and import the CSV.
+1.  **Attribute columns in your labels GeoJSON** (detected during data preparation, stored in the dataset manifest). Blank cells mean "unlabeled" and are masked out of the training loss, so partially annotated datasets still train.
+2.  **The annotation template** — if your data has no attributes, the Train-MA workflow exports `ma_annotations.csv` (one row per labeled feature with full metadata: class, source image, geo coordinates, crop thumbnail path) plus a folder of crop thumbnails. Fill the attribute cells in Excel/QGIS (`1/0`, `yes/no`; blank = unknown), then re-run the workflow and import the CSV.
 
 **MAC training** (workflow 5) crops labeled features from the prepared chips — optionally including the offline-augmented copies, whose boxes stay linked to their source features — and logs per-epoch loss, macro-F1, precision and recall, with early stopping on validation macro-F1. Weights are saved as `ma_best.pt`.
 
@@ -191,27 +199,27 @@ The MAC stage gives label(s) for detected feature (default: ResNet-50, ImageNet 
 
 ### YOLO11
 
-| Variant | Size | Default image size |
-|---------|------|--------------------|
-| `yolo11n` | Nano | 512 |
-| `yolo11s` | Small | 512 |
-| `yolo11m` | Medium (default) | 512 |
-| `yolo11l` | Large | 512 |
-| `yolo11x` | Extra-large | 512 |
+| Variant   | Size             | Default image size |
+|-----------|------------------|--------------------|
+| `yolo11n` | Nano             | 512                |
+| `yolo11s` | Small            | 512                |
+| `yolo11m` | Medium (default) | 512                |
+| `yolo11l` | Large            | 512                |
+| `yolo11x` | Extra-large      | 512                |
 
 ### RT-DETR
 
-| Variant | Backbone | Default image size |
-|---------|----------|--------------------|
-| `rtdetr-l` | Default (default) | 640 |
-| `rtdetr-x` | Default | 640 |
-| `rtdetr-resnet50` | ResNet-50 | 640 |
-| `rtdetr-resnet101` | ResNet-101 | 640 |
+| Variant            | Backbone          | Default image size |
+|--------------------|-------------------|--------------------|
+| `rtdetr-l`         | Default (default) | 640                |
+| `rtdetr-x`         | Default           | 640                |
+| `rtdetr-resnet50`  | ResNet-50         | 640                |
+| `rtdetr-resnet101` | ResNet-101        | 640                |
 
 ### Faster R-CNN
 
 | Variant | Backbone | Default image size |
-|---------|----------|--------------------|
+|------------------|-------------------|------------------------------------|
 | `fasterrcnn_resnet50_fpn` | ResNet-50 FPN (default) | 512 |
 | `fasterrcnn_resnet50_fpn_v2` | ResNet-50 FPN v2 | 512 |
 | `fasterrcnn_mobilenet_v3_large_fpn` | MobileNetV3-L FPN | 512 |
@@ -220,17 +228,17 @@ The MAC stage gives label(s) for detected feature (default: ResNet-50, ImageNet 
 ### SSD
 
 | Variant | Backbone | Default image size |
-|---------|----------|--------------------|
+|----|----|----|
 | `ssd300_vgg16` | VGG-16 (default) | 512 |
 | `ssdlite320_mobilenet_v3_large` | MobileNetV3-L (lightweight) | 512 |
 
 ### MA Classifier
 
-| Backbone | Notes |
-|----------|-------|
-| `resnet50` | Default — strong general-purpose choice |
-| `resnet18` | Lightweight, fast on CPU |
-| `convnext_tiny` | Modern ConvNet alternative |
+| Backbone        | Notes                                   |
+|-----------------|-----------------------------------------|
+| `resnet50`      | Default — strong general-purpose choice |
+| `resnet18`      | Lightweight, fast on CPU                |
+| `convnext_tiny` | Modern ConvNet alternative              |
 
 ## Dependencies
 
